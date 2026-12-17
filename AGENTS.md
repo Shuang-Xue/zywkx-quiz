@@ -1,0 +1,89 @@
+# AGENTS.md — 项目上下文（给 AI 协作者 / Meoo 内置 AI 的记忆）
+
+> 本文件是「中医外科学 · 抽题练习」的项目记忆：项目是什么、怎么跑、哪些坑已经踩过、哪些不能动。
+> 在这个项目里做任何修改前先读完本文件；改动后同步更新本文件与 `CHANGELOG.md`。
+
+## 1. 项目概览
+
+- **项目**：中医外科学抽题练习（Meoo 项目 `zywkx-quiz`，项目 ID `vmez5q7jz4bs`）
+- **线上地址**：<https://vmez5q7jz4bs.meoo.fun>　用户端 `/`，管理后台 `/admin.html`
+- **用户**：医学院学生考前刷题。3 个题库共 **5032 题**，账号由管理员发放（学号 + 6 位初始密码）
+- **管理员**：`admin`（后台 `/admin.html` 右侧「改密码」修改；不能用代码/文档记录真实密码）
+- **交流语言**：简体中文
+
+## 2. 技术栈与目录（重要：只改源文件，不改产物）
+
+零第三方依赖：前端是原生 JS 拼成单文件 HTML，后端是 **Python 标准库**（`http.server` + `urllib`/`sqlite3`）。
+
+| 路径 | 说明 |
+|---|---|
+| `app/src/01-core.js` … `12-exam.js` | 前端源码（12 个模块按文件名顺序拼接） |
+| `app/template.html` | 用户端 HTML 模板（含 `/*__APP_JS__*/` 等占位） |
+| `app/admin_template.html` | 管理后台模板（占位 `/*__QIDX__*/` `/*__BANKS__*/`） |
+| `app/build.py` | 构建脚本：题库 → `site/`、`site/admin.html`、`site/banks/*.json`、PWA 资源、`docs/` |
+| `app/build_offline.py` | 生成离线单文件版 `offline/中医外科学-抽题练习-离线版.html` |
+| `app/notice.json` + `app/VERSION` | 版本号（当前 3.0.0）与更新公告（`version` 必须等于 `VERSION`） |
+| `app/pwa/` | `manifest.json`、`sw.js`（学生端）、`admin-manifest.json`（管理端）、图标 |
+| `server.py` | 后端：静态托管 `site/` + 全部 API + 双存储（SQLite / Supabase） |
+| `banks/` `explain/` | 题库源数据与解析（由脚本生成，不要手改 JSON） |
+| `site/` `docs/` | **构建产物，勿手改**；`docs/` 是 GitHub Pages 客户端版（不含 admin） |
+| `deploy/meoo_schema.sql`、`deploy/meoo_state_fn.sql`、`deploy/README.md` | 云数据库建表/函数 SQL 与部署踩坑记录 |
+| `mise.toml`、`.dockerignore` | Meoo 部署协议（`tasks.build/dev/start`，`[meoo.deploy] mode="server" port=9000`） |
+
+前端模块职责：`01-core` 基础/DOM 助手，`02-state` 状态与持久化，`03-search` 全库检索/错题导出，`04-ai` AI 增强解析与体验额度/兑换码，`05-client` 手柄与 PWA 注册，`06-appearance` 主题字号，`07-render` 渲染，`08-marks` 收藏，`09-bindings` 事件绑定，`10-cloud` 登录/同步，`11-features` 每日战报/赞助弹窗/更新公告/我的页，`12-exam` 报错/模拟考试/自检（`?selftest=1`）/启动。
+
+## 3. 构建与发布
+
+```bash
+python app/build.py       # 改完前端/题库必须重新构建（生成 site/ 与 docs/）
+python app/smoke.py       # 冒烟自检（无头浏览器跑 ?selftest=1），必须 PASS
+python server.py --port 8080 --site site   # 本地起服务（默认 SQLite: data/app.db）
+meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTimeout 直接重试一次
+```
+
+- Git 分支：`backup-selfhost`（当前线上分支，GitHub `Shuang-Xue/zywkx-quiz`）；其他分支是旧版/离线版，不要合并。
+- 部署后验证：`GET /api/health` 应返回 `"store":"supabase"`；再抽查首页与 `/admin.html` 200。
+- **只改 `app/`、`server.py`、`deploy/` 等源文件，不要手改 `site/`、`docs/`**（构建会覆盖）。
+
+## 4. 后端架构与数据
+
+- **存储双实现**（接口一致）：`SQLiteStore`（本地/阿里云 VPS，文件 `data/app.db`）与 `SupabaseStore`（Meoo 云 PostgreSQL，经 PostgREST REST，用 `SUPABASE_SERVICE_ROLE_KEY`）。`make_store()` 检测到 `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` 自动用 Supabase。
+- **数据表**：`admins`、`users(username, display_name, password_hash, must_change_password, created_at, last_login_at)`、`sessions(token_hash, kind, username, expires_at)`、`quiz_state(owner_id, state, rev, updated_at)`。
+- **认证**：PBKDF2-SHA256 密码哈希；HttpOnly Cookie 会话（30 天）；首次登录 `must_change_password=1` → 前端弹窗引导到「我的 → 账号安全」改密，改密后其它会话失效。
+- **接口**：
+  - 用户：`POST /api/user/login`、`GET /api/user/me`、`POST /api/user/logout`、`POST /api/user/change-password`
+  - 进度：`GET /api/state`、`PUT /api/state`（body 带 `baseRev`；原子校验并 `rev+1`；版本不一致返回 **409** + 云端 `state`/`rev`）
+  - 管理：`POST /api/admin/login|logout|change-password`、`GET /api/admin/me|stats|users`、`POST /api/admin/users`、`POST /api/admin/users/import`
+  - `GET /api/health`（含 `store` 字段）
+- **进度同步**：`PUT /api/state` 用 `baseRev` 乐观并发；SQLite 用 `BEGIN IMMEDIATE` 事务；Supabase 调用数据库函数 `save_quiz_state(p_owner_id, p_owner_name, p_state, p_base_rev, p_updated_at)` 在库内原子判断（`SECURITY DEFINER`，仅 `service_role` 可执行）。**不要改回「先 GET 再 PUT」**，云端读有延迟。
+- **题库**：`app/build.py` 的 `BANKS` 配置：`waike` 1325、`neike_xt` 2341、`neike_xt_a2` 1366。虚拟分库 id 形如 `父库@分库名`（`BANK_MAP`），`fimg` 标记缺图题。
+
+## 5. Meoo 平台踩坑（务必遵守）
+
+1. **网关拦截 `/api/auth*`**：任何 `/api/auth...` 路径都会被平台直接返回纯文本 500，到不了应用。用户认证接口一律放 `/api/user/*`，新接口也避开 `/api/auth` 前缀。
+2. **云数据库 REST 读有约 1–2 秒复制延迟**：写成功后立刻读可能读不到/读到旧值。
+   - 登录查用户、校验会话：`SupabaseStore._select_fresh()` 未命中时短暂重试（约 2.5 秒）。
+   - 进度保存必须走数据库函数 `save_quiz_state`，不能靠先读后写。
+   - 后台新增/导入账号后：前端 `mergeUsers()` 先本地合并展示，再延迟 1.8s/3.6s 拉权威列表。
+   - 刚改密后 2 秒内 `/api/user/me` 仍可能返回旧 `mustChangePassword=true`（读延迟，可接受）。
+3. **`.dockerignore` 必须保留** `!.meoo-runtime/` 与 `!.meoo-runtime/**`，且根目录保留 `mise.toml`。
+4. **`meoo deploy` 偶发 `ReadTimeout(3000)`**：重试一次即可。
+5. 数据库变更用 `meoo db migrate --name <snake_case> --sql "..."`；查询用 `meoo db query "SQL"`。
+6. 静态/容器环境**不要依赖容器本地磁盘持久化**（`data/` 不打包、不持久）；数据只放云 PostgreSQL。
+
+## 6. 功能约定（改功能前看这里）
+
+- **AI 增强解析**：未填自己 API 的用户走默认体验通道（配置在 `app/src/04-ai.js` 的 `AI_DEFAULT`，base64 混淆、对用户隐藏）；每人每天 `AI_DAILY_FREE = 10` 题（重复生成也计次）；用尽弹窗引导填自己的 API。额度与兑换码状态存 `st.ai`，随账号同步。兑换码规则在 `app/src/04-ai.js` 的 `AI_REDEEM_CODES`：`kfcv50`（仅周四、当日上限 50、24h 冷却）、`哦鲸鲸`（每人一次，50% 得 10 次）。新增兑换码只加规则表，界面不写通用兑换码说明。
+- **赞助弹窗**：当日答题 > 100 题弹出，素材 `app/assets/sponsor/*.jpg` 懒加载。
+- **离线单文件版**：`offline/…离线版.html` 内嵌 5032 题，无登录/无云同步，保留自备 API 的 AI 解析；报错/反馈改为邮件联系 `dongzirui62@gszy.edu.cn`。
+- **PWA**：`sw.js` 只缓存页面外壳，**`/api/*` 一律不拦截不缓存**（旧版缓存过接口，会导致串号/旧数据）；缓存名 `zywkx-pwa-<版本>`，发版自动清旧缓存。后台 `admin.html` 也有独立 manifest 可安装为「数据后台」。
+- **版本公告**：改版本要同时改 `app/VERSION`、`app/notice.json`（`version` 必须一致）、模板里的 `var VER = "x.y.z"`，并补 `CHANGELOG.md`。
+
+## 7. 禁止事项
+
+- 不要把 `.env`、`SUPABASE_SERVICE_ROLE_KEY`、管理员/用户密码写进前端、文档或提交记录（`.env` 已被 gitignore，`.dockerignore` 也不打包）。
+- 不要删改 `users` / `quiz_state` / `admins` 表结构；不要执行 `DROP`/`TRUNCATE`；清理测试账号只删 `username` 以 `meootest` 开头的记录。
+- 不要直接编辑 `site/`、`docs/`、`banks/*.json`、`explain/*.json`（由构建/脚本生成）。
+- 不要改 `mise.toml` 的 `port = 9000` 与 `tasks.start` 的 `${PORT:-9000}` 约定。
+- 不要引入第三方前端/后端依赖（保持零依赖、Python 标准库）。
+- 修改线上数据（账号、进度）前先确认；发布前先 `python app/smoke.py` 通过。

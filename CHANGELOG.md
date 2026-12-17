@@ -18,6 +18,8 @@
 - Meoo 全栈部署：新增 `mise.toml`（Mise server 模式，dev 3015 / start 9000）、`.dockerignore`、`deploy/meoo_schema.sql`；`server.py` 支持双存储——检测到 `SUPABASE_URL` + `SUPABASE_SERVICE_ROLE_KEY` 时用 Supabase REST（PostgreSQL）持久化，否则回退 SQLite；`/api/health` 返回当前 store。
 - 进度同步改为乐观并发 `baseRev` 模型：`PUT /api/state` 携带本地所基于的云端版本号，服务端原子校验并把 `rev + 1`，冲突时 409 返回云端当前数据；前端上传前不再先 GET，减少一次往返并避免复制延迟导致的误冲突。
 - 适配 Meoo 平台特性：用户认证接口避开被网关拦截的 `/api/auth*`，统一放到 `/api/user/*`；针对云数据库 REST 读约 1–2 秒复制延迟，会话/用户查询未命中时短暂重试，进度写入改由数据库函数 `save_quiz_state`（`deploy/meoo_state_fn.sql`）在库内原子完成；后台新增/导入账号后前端先合并新账号再延迟拉取权威列表。
+- 管理后台支持 PWA：新增 `admin-manifest.json` 与专属图标 `admin-icon-192/512.png`（红底白「管」印章），`/admin.html` 独立安装为「数据后台」应用（start_url 为后台页，显示模式 standalone）；后台顶栏在可安装时出现「安装到桌面」按钮，断网时显示离线提示；登录后自动注册 Service Worker 缓存页面外壳，离线打开仍能进入后台界面。
+- 修复 Service Worker 缓存同源接口的问题：此前「内测版」SW 会缓存所有同源 GET（含 `/api/state`、`/api/user/me`、`/api/admin/*`），可能读到过期数据甚至把上一账号的响应发给下一账号；现在 `/api/*` 一律不拦截、不缓存，缓存名改为 `zywkx-pwa-<版本>`，导航离线回退按页面区分（学生端 `index.html`、后台 `admin.html`）。
 
 ## v2.9.0 — 2026-12-17
 
