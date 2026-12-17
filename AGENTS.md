@@ -22,7 +22,7 @@
 | `app/admin_template.html` | 管理后台模板（占位 `/*__QIDX__*/` `/*__BANKS__*/`） |
 | `app/build.py` | 构建脚本：题库 → `site/`、`site/admin.html`、`site/banks/*.json`、PWA 资源、`docs/` |
 | `app/build_offline.py` | 生成离线单文件版 `offline/中医外科学-抽题练习-离线版.html` |
-| `app/notice.json` + `app/VERSION` | 版本号（当前 3.0.0）与更新公告（`version` 必须等于 `VERSION`） |
+| `app/notice.json` + `app/VERSION` | 版本号（当前 3.1.0）与更新公告（`version` 必须等于 `VERSION`） |
 | `app/pwa/` | `manifest.json`、`sw.js`（学生端）、`admin-manifest.json`（管理端）、图标 |
 | `server.py` | 后端：静态托管 `site/` + 全部 API + 双存储（SQLite / Supabase） |
 | `banks/` `explain/` | 题库源数据与解析（由脚本生成，不要手改 JSON） |
@@ -73,6 +73,8 @@ meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTi
 
 ## 6. 功能约定（改功能前看这里）
 
+- **极速模式（`settings.instant`）**：点选项立即判分（`pick()` 内直接 `submit()`）。它下面还有一个独立开关 **答对自动下一题（`settings.autoNext`，默认关闭，随账号同步）**：`submit()` 里只有「极速模式 + 开关开启 + 答对」才 `setTimeout(serveNext, AUTO_NEXT_DELAY=900)`；答错与「不会」照旧停留看解析。`pick()` 与 `serveNext()` 入口都会 `clearAutoNext()`，防止跨题误跳；`autoNext` 必须加进 `normalizeSettings()`（`app/src/10-cloud.js`）的返回字段，否则云端状态会把它丢掉。
+- **重置题库进度（`resetBankProgress(id)`，`app/src/02-state.js`）**：id 可为题库或分库虚拟库（`父库@分库名`）。清空该库 `queue / used / stats / mistakes` 并重新洗牌，**保留** `marks`、`daily`、`totals`、`examHistory`；重置的是当前库时就地替换顶层 `BANK_FIELDS` 并回练习页重新发题，其他库只写 `st.banks[id]` 且 `tab="banks"`，切过去生效。UI 在「我的 → 重置题库进度」（下拉由 `resetBankOptions()` 生成，提示文案 `resetHint()`），二次确认用 `confirm()`；题库懒加载未就绪时队列为空，`switchBank()` 会补队列，不要在这里强行拉取题目。
 - **AI 增强解析**：未填自己 API 的用户走默认体验通道（配置在 `app/src/04-ai.js` 的 `AI_DEFAULT`，base64 混淆、对用户隐藏）；每人每天 `AI_DAILY_FREE = 10` 题（重复生成也计次）；用尽弹窗引导填自己的 API。额度与兑换码状态存 `st.ai`，随账号同步。兑换码规则在 `app/src/04-ai.js` 的 `AI_REDEEM_CODES`：`kfcv50`（仅周四、当日上限 50、24h 冷却）、`哦鲸鲸`（每人一次，50% 得 10 次）。新增兑换码只加规则表，界面不写通用兑换码说明。
 - **赞助弹窗**：当日答题 > 100 题弹出，素材 `app/assets/sponsor/*.jpg` 懒加载。
 - **离线单文件版**：`offline/…离线版.html` 内嵌 5032 题，无登录/无云同步，保留自备 API 的 AI 解析；报错/反馈改为邮件联系 `dongzirui62@gszy.edu.cn`。

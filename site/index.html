@@ -139,6 +139,8 @@ h1{font-family:var(--serif);font-size:20px;margin:0;letter-spacing:.02em;font-we
 .btn.primary:hover{background:#9d3126}
 .btn.ghost{background:var(--card);border-color:var(--line-strong);color:var(--ink2)}
 .btn.ghost:hover{background:var(--card-2);border-color:var(--line-strong)}
+.btn.danger{color:var(--danger);border-color:rgba(178,58,46,.4)}
+.btn.danger:hover{background:rgba(178,58,46,.06);border-color:var(--danger)}
 .btn.green{background:var(--green);color:#fff}
 .btn.green:hover{background:#276b51}
 .btn:disabled{opacity:.42;cursor:not-allowed;box-shadow:none}
@@ -421,6 +423,7 @@ canvas#radar{width:100%;max-width:340px;height:300px;flex:1 1 250px}
 .set-row{display:flex;align-items:center;gap:12px}
 .set-row b{font-size:13.5px;display:block;font-weight:600}
 .set-row small{font-size:11.5px;color:var(--ink3);display:block;margin-top:3px;line-height:1.6}
+.set-sub{margin-top:12px;padding-left:12px;border-left:2px solid var(--line-soft)}
 .set-row .btn,.set-row .switch{margin-left:auto;flex:0 0 auto}
 .switch{position:relative;width:44px;height:25px;display:inline-block}
 .switch input{position:absolute;opacity:0;width:0;height:0}
@@ -714,7 +717,7 @@ canvas#radar{width:100%;max-width:340px;height:300px;flex:1 1 250px}
   <main id="view"></main>
 
   <footer class="tip">
-    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.0.0</span><br>
+    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.1.0</span><br>
     键盘：<b>A–E</b> 选项 · <b>Enter</b> 提交 / 下一题 · <b>N</b> 不会<br>
     <button class="linkbtn" id="btnFeedback" type="button">联系开发者 · 反馈问题</button>
   </footer>
@@ -1192,7 +1195,30 @@ function bankSummary(id){
     last: Number(b.updatedAt) || 0
   };
 }
+/* 重置某个题库 / 分库的练习进度：清空已练、队列、正确率统计与错题本；
+   与练习进度无关的收藏、打卡日历、累计数据、模考历史保留。
+   返回重新排队后的题目数（题库未加载时为 0，切库时按需补队列）。 */
+function resetBankProgress(id){
+  var old = (st.banks && st.banks[id]) || {};
+  var isActive = (id === st.activeBank);
+  var bm = BANK_MAP[id];
+  var qs = isActive ? QS : ((bm && bm.loaded && Array.isArray(bm.questions)) ? bm.questions : []);
+  var fresh = freshBankState();
+  fresh.queue = qs.length
+    ? shuffle(qs.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; }))
+    : [];
+  fresh.marks = old.marks || fresh.marks;
+  fresh.daily = old.daily || fresh.daily;
+  fresh.totals = old.totals || fresh.totals;
+  fresh.examHistory = old.examHistory || fresh.examHistory;
+  fresh.tab = isActive ? st.tab : "banks";
+  if(!st.banks) st.banks = {};
+  st.banks[id] = fresh;
+  if(isActive) BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; });
+  return fresh.queue.length;
+}
 function serveNext(){
+  clearAutoNext();
   st.picked = null; st.revealed = false; st.passed = false;
   padSel = 0;
   if(st.review){
@@ -1229,7 +1255,14 @@ function serveNext(){
   }
   save(); render();
 }
+/* 极速模式「答对自动下一题」：停留片刻展示判分与解析后再切题 */
+var autoNextTimer = null;
+var AUTO_NEXT_DELAY = 900;
+function clearAutoNext(){
+  if(autoNextTimer){ clearTimeout(autoNextTimer); autoNextTimer = null; }
+}
 function pick(idx){
+  clearAutoNext();
   if(st.revealed || st.cur == null) return;
   var q = byId.get(st.cur);
   if(idx < 0 || idx >= q.options.length) return;
@@ -1263,6 +1296,11 @@ function submit(){
   if(ok) fireCombo(st.combo);
   if(ok && st.review) toast("答对了，已移出错题本");
   maybeShowSponsor();   // 本日答题超过 100 题：弹一次赞助开发者弹窗
+  // 极速模式 + 答对自动下一题：答对才自动跳，答错与「不会」仍停留看解析
+  if(ok && st.settings && st.settings.instant && st.settings.autoNext){
+    clearAutoNext();
+    autoNextTimer = setTimeout(function(){ autoNextTimer = null; serveNext(); }, AUTO_NEXT_DELAY);
+  }
 }
 function pass(){
   if(st.cur == null || st.revealed) return;
@@ -2122,7 +2160,9 @@ function questionHTML(){
   var fast = !!(st.settings && st.settings.instant);
   if(!st.revealed){
     if(fast){
-      actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交</div>';
+      actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交'
+               + ((st.settings && st.settings.autoNext) ? '；答对后自动进入下一题' : '')
+               + '</div>';
     }else{
       actions += '<button class="btn primary" id="btnSubmit"' + (st.picked == null ? " disabled" : "") + '>提交作答<span class="kbd">Enter</span></button>';
     }
@@ -2725,6 +2765,7 @@ function normalizeSettings(raw){
     goal: goal,
     srs: !!s.srs,
     instant: !!s.instant,
+    autoNext: !!s.autoNext,
     wrongTopic: (typeof t === "string") ? t : "",
     wrongSort: (v === "no" || v === "worst") ? v : "recent",
     theme: (th === "dark" || th === "auto") ? th : "light",
@@ -3525,8 +3566,8 @@ async function sendFeedback(){
 }
 
 /* ---------- v1.0：版本标记与更新公告 ---------- */
-var VER = "3.0.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
-var UPDATE_NOTICE = {"version":"3.0.0","title":"账号密码登录版上线（自建服务）","sub":"不再依赖 WorkBuddy 云服务，改用自建服务器与账号密码登录：","items":["登录方式改为管理员发放的账号 + 初始密码；首次登录后会提示到「我的 → 账号安全」更新密码","进度保存到自建服务器并按账号同步，换设备登录同一账号可接着练","管理员后台新增「账号管理」：支持批量导入账号与初始密码，也支持单个零散新增用户","离线单文件版仍可继续使用；旧云端版进度可先导出 JSON 再导入"]};                // 公告内容单一来源 app/notice.json（构建注入）
+var VER = "3.1.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
+var UPDATE_NOTICE = {"version":"3.1.0","title":"极速模式可自动跳题，进度可单独重置","sub":"两个与刷题效率相关的更新：","items":["「我的 → 学习设置」新增「答对自动下一题」开关：仅在极速模式下生效，答对后自动进入下一题，答错与「不会」仍停在本题看解析","「我的」新增「重置题库进度」：选择题库后可清空已练题数、正确率与错题本；有分库的题库可在下拉里只重置某一个分库","重置只清练习进度，收藏、打卡日历与累计数据都会保留"]};                // 公告内容单一来源 app/notice.json（构建注入）
 function needUpdateNotice(){
   try{ return localStorage.getItem(VER_KEY) !== VER; }catch(e){ return true; }
 }
@@ -3761,6 +3802,36 @@ function streakDays(goal){
   return n;
 }
 
+function resetBankOptions(){
+  var banks = DATA.banks.filter(function(b){ return b.ready && b.count; });
+  var sel = st.activeBank;
+  var known = banks.some(function(b){
+    return b.id === sel || unitBanksOf(b.id).some(function(u){ return u.id === sel; });
+  });
+  if(!known && banks.length) sel = banks[0].id;
+  var opt = function(v, label){
+    return '<option value="' + esc(v) + '"' + (v === sel ? ' selected' : '') + '>' + esc(label) + '</option>';
+  };
+  return banks.map(function(b){
+    var units = unitBanksOf(b.id);
+    var sum = bankSummary(b.id);
+    var head = opt(b.id, b.name + (units.length ? '（总库）' : '') + ' · 已练 ' + sum.practiced + '/' + sum.total);
+    var subs = units.map(function(u){
+      var us = bankSummary(u.id);
+      return opt(u.id, '　└ ' + u.unit + ' · 已练 ' + us.practiced + '/' + u.count);
+    }).join("");
+    return head + subs;
+  }).join("");
+}
+function resetHint(scopeId){
+  var bankId = String(scopeId || "").split("@")[0];
+  var b = BANK_MAP[bankId];
+  if(!b) return "";
+  var u = (scopeId && scopeId !== bankId) ? BANK_MAP[scopeId] : null;
+  var sum = bankSummary(scopeId || bankId);
+  var where = u ? ('「' + b.name + ' · ' + u.unit + '」') : ('「' + b.name + '」');
+  return '将清空' + where + '的练习进度：已练 ' + sum.practiced + ' 题记录、出题队列与错题本；收藏、打卡日历与累计数据保留。此操作不可撤销。';
+}
 function meHTML(){
   var goal = (st.settings && st.settings.goal) || 20;
   var tk = todayKey();
@@ -3814,6 +3885,9 @@ function meHTML(){
         + '<div class="set-row"><div><b>极速模式</b>'
         + '<small>点选项立即判分，不用再点「提交作答」；适合快速过题</small></div>'
         + '<label class="switch"><input type="checkbox" id="fastSwitch"' + (st.settings && st.settings.instant ? ' checked' : '') + '><i></i></label></div>'
+        + '<div class="set-row set-sub"><div><b>答对自动下一题</b>'
+        + '<small>仅极速模式生效：答对后短暂停留自动进入下一题；答错与「不会」仍停在本题看解析</small></div>'
+        + '<label class="switch"><input type="checkbox" id="autoNextSwitch"' + (st.settings && st.settings.autoNext ? ' checked' : '') + '><i></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>错题间隔复习</b>'
         + '<small>开启后，错题会按 1 / 2 / 4 / 7 / 15 天自动回到练习队列</small></div>'
         + '<label class="switch"><input type="checkbox" id="srsSwitch"' + (st.settings && st.settings.srs ? ' checked' : '') + '><i></i></label></div>'
@@ -3906,6 +3980,13 @@ function meHTML(){
         + '<button class="btn ghost sm" id="btnRestore" type="button">导入进度</button>'
         + '<input type="file" id="restoreFile" accept=".json,application/json" hidden></div>'
         + '<div class="shade">导出含各题库进度与设置，不含 API Key 等本机配置；导入前建议先导出备份。</div></div>';
+  html += '<div class="card"><div class="sec">重置题库进度 <span>清空已练与错题本</span></div>'
+        + '<div class="aifield"><label>选择题库</label>'
+        + '<select id="resetBank">' + resetBankOptions() + '</select></div>'
+        + '<div class="shade" id="resetHint">' + esc(resetHint(st.activeBank)) + '</div>'
+        + '<div class="actions" style="margin-top:10px">'
+        + '<button class="btn ghost sm danger" id="btnResetProgress" type="button">重置该题库进度</button></div>'
+        + '<div class="shade">若有分库（按套卷），可在下拉里选择只重置某一个分库。重置把「已练 / 正确率 / 错题本」清零并重新洗牌出题；收藏、打卡日历与累计数据保留。</div></div>';
   html += '<div class="card"><div class="set-row"><div><b>赞助开发者</b>'
         + '<small>如果这个题库帮到了你，可以扫码请作者喝杯咖啡；完全自愿，不影响任何功能</small></div>'
         + '<button class="btn ghost sm" id="meSponsor" type="button">去看看</button></div></div>';
@@ -3948,6 +4029,34 @@ function bindMe(){
     st.settings.srs = !!sw.checked;
     save();
     toast(sw.checked ? "已开启间隔复习" : "已关闭间隔复习");
+  });
+  var an = gel("autoNextSwitch");
+  if(an) an.addEventListener("change", function(){
+    st.settings.autoNext = !!an.checked;
+    save();
+    toast(an.checked ? "答对后将自动进入下一题" : "已关闭答对自动下一题");
+  });
+  var rb = gel("resetBank");
+  if(rb) rb.addEventListener("change", function(){
+    var hint = gel("resetHint");
+    if(hint) hint.textContent = resetHint(rb.value);
+  });
+  if(gel("btnResetProgress")) gel("btnResetProgress").addEventListener("click", function(){
+    var sid = (gel("resetBank") || {}).value || st.activeBank;
+    if(!BANK_MAP[sid]){ toast("题库不存在"); return; }
+    if(!confirm(resetHint(sid) + "\n\n确定重置？")) return;
+    var wasActive = (sid === st.activeBank);
+    var renamed = resetBankProgress(sid);
+    st.review = null;
+    save();
+    if(wasActive){
+      st.tab = "practice";
+      if(!st.queue.length && !renamed){ ensureBankData(sid).then(function(){ render(); }); }
+      serveNext();
+    }else{
+      render();
+    }
+    toast(wasActive ? "已重置「" + BANK_MAP[sid].name + "」进度" : "已重置该题库进度，切换题库后生效");
   });
   if(gel("btnAiSave")) gel("btnAiSave").addEventListener("click", function(){
     var ep = (gel("aiEndpoint").value || "").trim().replace(/\/+$/, "");
@@ -4505,6 +4614,71 @@ function runSelfTest(){
        OFFLINE ? "离线版赞助素材已内嵌" : "赞助素材按需加载（含 sharecode 查询）", _spImg ? (_spImg.getAttribute("src") || "").slice(0, 30) : "");
     gel("mSponsor").hidden = true;
     try{ localStorage.removeItem(sponsorFlagKey()); }catch(e){}
+    // 15) 新增：答对自动下一题开关 + 重置题库进度入口
+    ok(normalizeSettings({}).autoNext === false && normalizeSettings({ autoNext: true }).autoNext === true,
+       "设置 autoNext 默认关闭、可开启");
+    ok(typeof resetBankProgress === "function" && typeof resetHint === "function" && typeof resetBankOptions === "function",
+       "重置题库进度函数存在");
+    var _meH = meHTML();
+    ok(_meH.indexOf('id="autoNextSwitch"') >= 0 && _meH.indexOf('id="resetBank"') >= 0 && /重置该题库进度/.test(_meH),
+       "我的页含自动下一题开关与重置入口");
+    // 16) 重置题库进度：清空练习进度与错题本，保留收藏
+    st = freshState();
+    var _rbid = st.activeBank;
+    st.used = [1, 2]; st.stats.answered = 2; st.stats.correct = 1;
+    st.mistakes = { 1: { picked: 0, passed: false, ts: 1, stage: 0, due: 1, n: 1 } };
+    st.marks = { 3: 1 };
+    st.banks[_rbid] = snapshotBank();
+    ok(/已练 2 题/.test(resetHint(_rbid)), "重置提示显示当前已练题数", resetHint(_rbid).slice(0, 20));
+    resetBankProgress(_rbid);
+    ok(st.used.length === 0 && st.stats.answered === 0 && !Object.keys(st.mistakes).length,
+       "重置清空已练 / 正确率 / 错题本");
+    ok(Object.keys(st.marks).length === 1 && !!st.marks[3], "重置保留收藏");
+    // 17) 极速模式 + 开关：答对自动切题；答错与一般模式不切
+    var _st0 = window.setTimeout;
+    var spyNext = function(){
+      var cap = null;
+      window.setTimeout = function(fn, ms){
+        if(ms === AUTO_NEXT_DELAY){ cap = fn; return 0; }
+        return _st0(fn, ms);
+      };
+      return function(){ window.setTimeout = _st0; return cap; };
+    };
+    // 自检时题库是懒加载的（QS 为空），这里临时注入三道假题驱动答题流程
+    var _qs0 = QS, _total0 = TOTAL, _byId0 = byId;
+    var _fake = [
+      { id: 990001, no: 1, stem: "自检题 1", options: ["甲", "乙"], answer: 0, ex: "" },
+      { id: 990002, no: 2, stem: "自检题 2", options: ["甲", "乙"], answer: 1, ex: "" },
+      { id: 990003, no: 3, stem: "自检题 3", options: ["甲", "乙", "丙"], answer: 2, ex: "" }
+    ];
+    st = freshState();
+    QS = _fake; TOTAL = _fake.length;
+    byId = new Map(_fake.map(function(q){ return [q.id, q]; }));
+    st.queue = _fake.map(function(q){ return q.id; });
+    st.settings = normalizeSettings({ instant: true, autoNext: true });
+    serveNext();
+    var _cur0 = st.cur, _q0 = byId.get(_cur0);
+    var _stop0 = spyNext();
+    pick(_q0.answer);
+    var _cap0 = _stop0();
+    ok(st.revealed === true && st.picked === _q0.answer, "极速模式点选即判分");
+    ok(typeof _cap0 === "function", "极速模式答对后安排了自动切题");
+    if(typeof _cap0 === "function") _cap0();
+    ok(st.cur !== _cur0 && st.cur != null, "自动切题后已换下一题", String(st.cur));
+    var _cur1 = st.cur, _q1 = byId.get(_cur1);
+    var _stop1 = spyNext();
+    pick((_q1.answer + 1) % _q1.options.length);
+    var _cap1 = _stop1();
+    ok(!_cap1 && st.cur === _cur1 && st.revealed, "答错不自动切题，停留看解析");
+    st.settings = normalizeSettings({ instant: false, autoNext: true });
+    serveNext();
+    var _cur2 = st.cur, _q2 = byId.get(_cur2);
+    var _stop2 = spyNext();
+    pick(_q2.answer);
+    submit();
+    var _cap2 = _stop2();
+    ok(!_cap2 && st.cur === _cur2 && st.revealed && st.picked === _q2.answer, "一般模式答对不自动切题");
+    QS = _qs0; TOTAL = _total0; byId = _byId0;
   }catch(e){
     results.push({ ok: false, name: "未捕获异常: " + (e && e.message ? e.message : e), detail: "" });
   }

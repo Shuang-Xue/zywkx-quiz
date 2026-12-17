@@ -533,6 +533,36 @@ function streakDays(goal){
   return n;
 }
 
+function resetBankOptions(){
+  var banks = DATA.banks.filter(function(b){ return b.ready && b.count; });
+  var sel = st.activeBank;
+  var known = banks.some(function(b){
+    return b.id === sel || unitBanksOf(b.id).some(function(u){ return u.id === sel; });
+  });
+  if(!known && banks.length) sel = banks[0].id;
+  var opt = function(v, label){
+    return '<option value="' + esc(v) + '"' + (v === sel ? ' selected' : '') + '>' + esc(label) + '</option>';
+  };
+  return banks.map(function(b){
+    var units = unitBanksOf(b.id);
+    var sum = bankSummary(b.id);
+    var head = opt(b.id, b.name + (units.length ? '（总库）' : '') + ' · 已练 ' + sum.practiced + '/' + sum.total);
+    var subs = units.map(function(u){
+      var us = bankSummary(u.id);
+      return opt(u.id, '　└ ' + u.unit + ' · 已练 ' + us.practiced + '/' + u.count);
+    }).join("");
+    return head + subs;
+  }).join("");
+}
+function resetHint(scopeId){
+  var bankId = String(scopeId || "").split("@")[0];
+  var b = BANK_MAP[bankId];
+  if(!b) return "";
+  var u = (scopeId && scopeId !== bankId) ? BANK_MAP[scopeId] : null;
+  var sum = bankSummary(scopeId || bankId);
+  var where = u ? ('「' + b.name + ' · ' + u.unit + '」') : ('「' + b.name + '」');
+  return '将清空' + where + '的练习进度：已练 ' + sum.practiced + ' 题记录、出题队列与错题本；收藏、打卡日历与累计数据保留。此操作不可撤销。';
+}
 function meHTML(){
   var goal = (st.settings && st.settings.goal) || 20;
   var tk = todayKey();
@@ -586,6 +616,9 @@ function meHTML(){
         + '<div class="set-row"><div><b>极速模式</b>'
         + '<small>点选项立即判分，不用再点「提交作答」；适合快速过题</small></div>'
         + '<label class="switch"><input type="checkbox" id="fastSwitch"' + (st.settings && st.settings.instant ? ' checked' : '') + '><i></i></label></div>'
+        + '<div class="set-row set-sub"><div><b>答对自动下一题</b>'
+        + '<small>仅极速模式生效：答对后短暂停留自动进入下一题；答错与「不会」仍停在本题看解析</small></div>'
+        + '<label class="switch"><input type="checkbox" id="autoNextSwitch"' + (st.settings && st.settings.autoNext ? ' checked' : '') + '><i></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>错题间隔复习</b>'
         + '<small>开启后，错题会按 1 / 2 / 4 / 7 / 15 天自动回到练习队列</small></div>'
         + '<label class="switch"><input type="checkbox" id="srsSwitch"' + (st.settings && st.settings.srs ? ' checked' : '') + '><i></i></label></div>'
@@ -678,6 +711,13 @@ function meHTML(){
         + '<button class="btn ghost sm" id="btnRestore" type="button">导入进度</button>'
         + '<input type="file" id="restoreFile" accept=".json,application/json" hidden></div>'
         + '<div class="shade">导出含各题库进度与设置，不含 API Key 等本机配置；导入前建议先导出备份。</div></div>';
+  html += '<div class="card"><div class="sec">重置题库进度 <span>清空已练与错题本</span></div>'
+        + '<div class="aifield"><label>选择题库</label>'
+        + '<select id="resetBank">' + resetBankOptions() + '</select></div>'
+        + '<div class="shade" id="resetHint">' + esc(resetHint(st.activeBank)) + '</div>'
+        + '<div class="actions" style="margin-top:10px">'
+        + '<button class="btn ghost sm danger" id="btnResetProgress" type="button">重置该题库进度</button></div>'
+        + '<div class="shade">若有分库（按套卷），可在下拉里选择只重置某一个分库。重置把「已练 / 正确率 / 错题本」清零并重新洗牌出题；收藏、打卡日历与累计数据保留。</div></div>';
   html += '<div class="card"><div class="set-row"><div><b>赞助开发者</b>'
         + '<small>如果这个题库帮到了你，可以扫码请作者喝杯咖啡；完全自愿，不影响任何功能</small></div>'
         + '<button class="btn ghost sm" id="meSponsor" type="button">去看看</button></div></div>';
@@ -720,6 +760,34 @@ function bindMe(){
     st.settings.srs = !!sw.checked;
     save();
     toast(sw.checked ? "已开启间隔复习" : "已关闭间隔复习");
+  });
+  var an = gel("autoNextSwitch");
+  if(an) an.addEventListener("change", function(){
+    st.settings.autoNext = !!an.checked;
+    save();
+    toast(an.checked ? "答对后将自动进入下一题" : "已关闭答对自动下一题");
+  });
+  var rb = gel("resetBank");
+  if(rb) rb.addEventListener("change", function(){
+    var hint = gel("resetHint");
+    if(hint) hint.textContent = resetHint(rb.value);
+  });
+  if(gel("btnResetProgress")) gel("btnResetProgress").addEventListener("click", function(){
+    var sid = (gel("resetBank") || {}).value || st.activeBank;
+    if(!BANK_MAP[sid]){ toast("题库不存在"); return; }
+    if(!confirm(resetHint(sid) + "\n\n确定重置？")) return;
+    var wasActive = (sid === st.activeBank);
+    var renamed = resetBankProgress(sid);
+    st.review = null;
+    save();
+    if(wasActive){
+      st.tab = "practice";
+      if(!st.queue.length && !renamed){ ensureBankData(sid).then(function(){ render(); }); }
+      serveNext();
+    }else{
+      render();
+    }
+    toast(wasActive ? "已重置「" + BANK_MAP[sid].name + "」进度" : "已重置该题库进度，切换题库后生效");
   });
   if(gel("btnAiSave")) gel("btnAiSave").addEventListener("click", function(){
     var ep = (gel("aiEndpoint").value || "").trim().replace(/\/+$/, "");

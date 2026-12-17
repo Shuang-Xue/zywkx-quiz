@@ -180,7 +180,30 @@ function bankSummary(id){
     last: Number(b.updatedAt) || 0
   };
 }
+/* 重置某个题库 / 分库的练习进度：清空已练、队列、正确率统计与错题本；
+   与练习进度无关的收藏、打卡日历、累计数据、模考历史保留。
+   返回重新排队后的题目数（题库未加载时为 0，切库时按需补队列）。 */
+function resetBankProgress(id){
+  var old = (st.banks && st.banks[id]) || {};
+  var isActive = (id === st.activeBank);
+  var bm = BANK_MAP[id];
+  var qs = isActive ? QS : ((bm && bm.loaded && Array.isArray(bm.questions)) ? bm.questions : []);
+  var fresh = freshBankState();
+  fresh.queue = qs.length
+    ? shuffle(qs.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; }))
+    : [];
+  fresh.marks = old.marks || fresh.marks;
+  fresh.daily = old.daily || fresh.daily;
+  fresh.totals = old.totals || fresh.totals;
+  fresh.examHistory = old.examHistory || fresh.examHistory;
+  fresh.tab = isActive ? st.tab : "banks";
+  if(!st.banks) st.banks = {};
+  st.banks[id] = fresh;
+  if(isActive) BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; });
+  return fresh.queue.length;
+}
 function serveNext(){
+  clearAutoNext();
   st.picked = null; st.revealed = false; st.passed = false;
   padSel = 0;
   if(st.review){
@@ -217,7 +240,14 @@ function serveNext(){
   }
   save(); render();
 }
+/* 极速模式「答对自动下一题」：停留片刻展示判分与解析后再切题 */
+var autoNextTimer = null;
+var AUTO_NEXT_DELAY = 900;
+function clearAutoNext(){
+  if(autoNextTimer){ clearTimeout(autoNextTimer); autoNextTimer = null; }
+}
 function pick(idx){
+  clearAutoNext();
   if(st.revealed || st.cur == null) return;
   var q = byId.get(st.cur);
   if(idx < 0 || idx >= q.options.length) return;
@@ -251,6 +281,11 @@ function submit(){
   if(ok) fireCombo(st.combo);
   if(ok && st.review) toast("答对了，已移出错题本");
   maybeShowSponsor();   // 本日答题超过 100 题：弹一次赞助开发者弹窗
+  // 极速模式 + 答对自动下一题：答对才自动跳，答错与「不会」仍停留看解析
+  if(ok && st.settings && st.settings.instant && st.settings.autoNext){
+    clearAutoNext();
+    autoNextTimer = setTimeout(function(){ autoNextTimer = null; serveNext(); }, AUTO_NEXT_DELAY);
+  }
 }
 function pass(){
   if(st.cur == null || st.revealed) return;

@@ -139,6 +139,8 @@ h1{font-family:var(--serif);font-size:20px;margin:0;letter-spacing:.02em;font-we
 .btn.primary:hover{background:#9d3126}
 .btn.ghost{background:var(--card);border-color:var(--line-strong);color:var(--ink2)}
 .btn.ghost:hover{background:var(--card-2);border-color:var(--line-strong)}
+.btn.danger{color:var(--danger);border-color:rgba(178,58,46,.4)}
+.btn.danger:hover{background:rgba(178,58,46,.06);border-color:var(--danger)}
 .btn.green{background:var(--green);color:#fff}
 .btn.green:hover{background:#276b51}
 .btn:disabled{opacity:.42;cursor:not-allowed;box-shadow:none}
@@ -421,6 +423,7 @@ canvas#radar{width:100%;max-width:340px;height:300px;flex:1 1 250px}
 .set-row{display:flex;align-items:center;gap:12px}
 .set-row b{font-size:13.5px;display:block;font-weight:600}
 .set-row small{font-size:11.5px;color:var(--ink3);display:block;margin-top:3px;line-height:1.6}
+.set-sub{margin-top:12px;padding-left:12px;border-left:2px solid var(--line-soft)}
 .set-row .btn,.set-row .switch{margin-left:auto;flex:0 0 auto}
 .switch{position:relative;width:44px;height:25px;display:inline-block}
 .switch input{position:absolute;opacity:0;width:0;height:0}
@@ -672,27 +675,21 @@ document.documentElement.classList.add("offline");
       <div class="seal">医</div>
       <div>
         <h2>中医外科学 · 抽题</h2>
-        <div class="tag">云端同步 · 换设备接着练</div>
+        <div class="tag">账号同步 · 换设备接着练</div>
       </div>
     </div>
-    <p class="lead">用手机号登录，练习进度、正确率和错题本会自动存到云端，手机和电脑都能接着做。</p>
+    <p class="lead">使用管理员发放的账号和密码登录，练习进度、正确率和错题本会保存到服务器，手机和电脑都能接着做。</p>
     <div class="field">
-      <label for="phone">手机号</label>
-      <input class="input" id="phone" inputmode="numeric" maxlength="11" placeholder="11 位手机号" autocomplete="tel">
+      <label for="username">账号</label>
+      <input class="input" id="username" maxlength="32" placeholder="请输入账号" autocomplete="username" autocapitalize="off" spellcheck="false">
     </div>
     <div class="field">
-      <label for="code">验证码</label>
-      <div class="row2">
-        <input class="input" id="code" inputmode="numeric" maxlength="6" placeholder="6 位验证码" autocomplete="one-time-code">
-        <button class="code-btn" id="btnSend" type="button">获取验证码</button>
-      </div>
+      <label for="password">密码</label>
+      <input class="input" id="password" type="password" maxlength="128" placeholder="请输入密码" autocomplete="current-password">
     </div>
-    <button class="btn primary" id="btnLogin" type="button">登录 / 注册</button>
+    <button class="btn primary" id="btnLogin" type="button">登录</button>
     <div class="auth-err" id="authErr"></div>
-    <div class="divider">或</div>
-    <button class="wechat" id="btnWx" type="button">微信登录</button>
-    <button class="offline-link" id="btnOffline" type="button">网络不好？先离线刷题</button>
-    <div class="auth-foot">首次登录自动创建账号 · 手机号仅用于本应用登录</div>
+    <div class="auth-foot">账号由管理员统一发放 · 首次登录后请到「我的」修改初始密码</div>
   </div>
 </div>
 <div class="wrap">
@@ -725,7 +722,7 @@ document.documentElement.classList.add("offline");
   <main id="view"></main>
 
   <footer class="tip">
-    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v2.9.0</span><br>
+    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.1.0</span><br>
     键盘：<b>A–E</b> 选项 · <b>Enter</b> 提交 / 下一题 · <b>N</b> 不会<br>
     <button class="linkbtn" id="btnFeedback" type="button">联系开发者 · 反馈问题</button>
   </footer>
@@ -778,6 +775,18 @@ document.documentElement.classList.add("offline");
     <input class="m-nick-input" id="sInput" maxlength="30" placeholder="题号或关键词，如 312 / 乳岩 / 消渴">
     <div class="sres-wrap" id="sRes"><div class="sres-empty">共 1325 题，可按题号、题干或选项内容查找。</div></div>
     <div class="actions"><button class="btn ghost" id="sClose" type="button">关闭</button></div>
+  </div>
+</div>
+
+<div class="modal" id="mPwd" hidden>
+  <div class="modal-card">
+    <div class="m-kicker">账号安全</div>
+    <h3>请更新初始密码</h3>
+    <div class="m-sub">你正在使用管理员发放的初始密码。为保障账号安全，请前往「我的 → 账号安全」更新密码。</div>
+    <div class="actions">
+      <button class="btn ghost" id="pwdLater" type="button">稍后再说</button>
+      <button class="btn primary" id="pwdGo" type="button">去我的页面更新</button>
+    </div>
   </div>
 </div>
 
@@ -1008,11 +1017,6 @@ const KEY = "zywkx_quiz_v1";
 const DEMO = !!window.__DEMO__;
 const OFFLINE = !!window.__OFFLINE__;   // 离线单文件版：无登录/云同步/外部请求
 const USER_KEY = "zywkx_user";
-const CFG = {
-  endpoint: "https://zywkx-quiz.app.workbuddy.host",
-  oauthRelayBaseUrl: "https://www.workbuddy.cn/v2/as/genie-baas/oauth",
-  publishableKey: ""
-};
 
 /* ---------- utils ---------- */
 function esc(s){
@@ -1196,7 +1200,30 @@ function bankSummary(id){
     last: Number(b.updatedAt) || 0
   };
 }
+/* 重置某个题库 / 分库的练习进度：清空已练、队列、正确率统计与错题本；
+   与练习进度无关的收藏、打卡日历、累计数据、模考历史保留。
+   返回重新排队后的题目数（题库未加载时为 0，切库时按需补队列）。 */
+function resetBankProgress(id){
+  var old = (st.banks && st.banks[id]) || {};
+  var isActive = (id === st.activeBank);
+  var bm = BANK_MAP[id];
+  var qs = isActive ? QS : ((bm && bm.loaded && Array.isArray(bm.questions)) ? bm.questions : []);
+  var fresh = freshBankState();
+  fresh.queue = qs.length
+    ? shuffle(qs.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; }))
+    : [];
+  fresh.marks = old.marks || fresh.marks;
+  fresh.daily = old.daily || fresh.daily;
+  fresh.totals = old.totals || fresh.totals;
+  fresh.examHistory = old.examHistory || fresh.examHistory;
+  fresh.tab = isActive ? st.tab : "banks";
+  if(!st.banks) st.banks = {};
+  st.banks[id] = fresh;
+  if(isActive) BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; });
+  return fresh.queue.length;
+}
 function serveNext(){
+  clearAutoNext();
   st.picked = null; st.revealed = false; st.passed = false;
   padSel = 0;
   if(st.review){
@@ -1233,7 +1260,14 @@ function serveNext(){
   }
   save(); render();
 }
+/* 极速模式「答对自动下一题」：停留片刻展示判分与解析后再切题 */
+var autoNextTimer = null;
+var AUTO_NEXT_DELAY = 900;
+function clearAutoNext(){
+  if(autoNextTimer){ clearTimeout(autoNextTimer); autoNextTimer = null; }
+}
 function pick(idx){
+  clearAutoNext();
   if(st.revealed || st.cur == null) return;
   var q = byId.get(st.cur);
   if(idx < 0 || idx >= q.options.length) return;
@@ -1267,6 +1301,11 @@ function submit(){
   if(ok) fireCombo(st.combo);
   if(ok && st.review) toast("答对了，已移出错题本");
   maybeShowSponsor();   // 本日答题超过 100 题：弹一次赞助开发者弹窗
+  // 极速模式 + 答对自动下一题：答对才自动跳，答错与「不会」仍停留看解析
+  if(ok && st.settings && st.settings.instant && st.settings.autoNext){
+    clearAutoNext();
+    autoNextTimer = setTimeout(function(){ autoNextTimer = null; serveNext(); }, AUTO_NEXT_DELAY);
+  }
 }
 function pass(){
   if(st.cur == null || st.revealed) return;
@@ -2119,7 +2158,9 @@ function questionHTML(){
   var fast = !!(st.settings && st.settings.instant);
   if(!st.revealed){
     if(fast){
-      actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交</div>';
+      actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交'
+               + ((st.settings && st.settings.autoNext) ? '；答对后自动进入下一题' : '')
+               + '</div>';
     }else{
       actions += '<button class="btn primary" id="btnSubmit"' + (st.picked == null ? " disabled" : "") + '>提交作答<span class="kbd">Enter</span></button>';
     }
@@ -2656,74 +2697,34 @@ document.addEventListener("keydown", function(e){
   }
 });
 
-/* ---------- cloud ---------- */
-var cloud = null, currentUser = null, pendingOtp = null, pushTimer = null;
-var applyingRemote = false, syncState = "idle", syncBlocked = false, lastSyncAt = 0;
+/* ---------- 自建服务：账号密码登录 + 进度同步（不依赖 WorkBuddy SDK） ---------- */
+var currentUser = null, pushTimer = null;
+var applyingRemote = false, syncState = "idle", syncBlocked = false, lastSyncAt = 0, syncBusy = false;
+var retryTimer = null, retryCount = 0;
 
-/* 第三方 CDN 在国内抖动明显（实测同一源 0.6s ~ 6s），因此不再用同步 <script> 阻塞首屏：
-   多源并行竞速，谁先就绪用谁；整体超时则降级为本地模式，题库照常可刷。 */
-// 第一段：官方源，并行竞速。正常情况都在这一段完成，不依赖第三方镜像。
-var SDK_PRIMARY = [
-  "https://testingcf.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js",
-  "https://cdn.jsdelivr.net/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js",
-  "https://unpkg.com/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"
-];
-// 第二段：第三方镜像（funish/nexus），仅在官方源全部失败时启用。
-// 它们返回的是会在本页执行的脚本，因此只做兜底、不承接常态流量。
-var SDK_MIRRORS = [
-  "https://nexus.funish.net/cdn/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js",
-  "https://nexus-esa.funish.net/cdn/npm/@tencent-ai/workbuddy-cloud-sdk@dev/lib/index.global.js"
-];
-function sdkReady(){
-  return !!(window.WorkBuddyCloud && typeof window.WorkBuddyCloud.createWorkBuddyCloud === "function");
-}
-function raceLoad(sources, timeoutMs){
-  return new Promise(function(resolve){
-    if(sdkReady()) return resolve(true);
-    var settled = false, failed = 0;
-    var timer = setTimeout(function(){
-      if(settled) return;
-      settled = true;
-      resolve(false);
-    }, timeoutMs);
-    sources.forEach(function(src){
-      var el = document.createElement("script");
-      el.src = src;
-      el.async = true;
-      el.onload = function(){
-        if(settled) return;
-        if(sdkReady()){ settled = true; clearTimeout(timer); resolve(true); }
-      };
-      el.onerror = function(){
-        failed++;
-        if(!settled && failed >= sources.length){
-          settled = true;
-          clearTimeout(timer);
-          resolve(false);
-        }
-      };
-      document.head.appendChild(el);
-    });
-  });
-}
-async function loadSdk(){
-  if(sdkReady()) return true;
-  if(await raceLoad(SDK_PRIMARY, 4500)) return true;
-  if(await raceLoad(SDK_MIRRORS, 5000)) return true;
-  return false;
-}
-function initCloud(){
+async function apiReq(method, path, body){
+  var opt = { method: method, credentials: "same-origin", headers: {} };
+  if(body !== undefined){
+    opt.headers["Content-Type"] = "application/json";
+    opt.body = JSON.stringify(body);
+  }
+  var res;
   try{
-    if(window.WorkBuddyCloud && WorkBuddyCloud.createWorkBuddyCloud){
-      cloud = WorkBuddyCloud.createWorkBuddyCloud({
-        endpoint: CFG.endpoint,
-        oauthRelayBaseUrl: CFG.oauthRelayBaseUrl,
-        publishableKey: CFG.publishableKey
-      });
-      return true;
-    }
-  }catch(e){ cloud = null; }
-  return false;
+    res = await fetch(path, opt);
+  }catch(e){
+    var ne = new Error("网络异常");
+    ne.network = true;
+    throw ne;
+  }
+  var data = null;
+  try{ data = await res.json(); }catch(e){}
+  if(!res.ok){
+    var err = new Error((data && (data.message || data.error)) || ("HTTP " + res.status));
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  return data;
 }
 
 function authEl(id){ return document.getElementById(id); }
@@ -2762,6 +2763,7 @@ function normalizeSettings(raw){
     goal: goal,
     srs: !!s.srs,
     instant: !!s.instant,
+    autoNext: !!s.autoNext,
     wrongTopic: (typeof t === "string") ? t : "",
     wrongSort: (v === "no" || v === "worst") ? v : "recent",
     theme: (th === "dark" || th === "auto") ? th : "light",
@@ -2933,47 +2935,56 @@ function normalizeState(raw){
   return s;
 }
 
+function canSync(){
+  return !!(currentUser && currentUser.id && currentUser.id !== "offline" && currentUser.id !== "demo");
+}
+
 async function pushNow(silent, force){
-  if(!cloud || !currentUser) return;
+  if(!canSync()) return;
   clearTimeout(pushTimer); pushTimer = null;
   setSync("saving");
   var nick = (st.nickname && st.nickname.trim()) ? st.nickname.trim() : "";
-  var payload = { state: serializeState(), owner_name: nick || currentUser.name || null, updated_at: new Date().toISOString() };
+  // baseRev = 本地进度所基于的云端版本号；服务器原子校验并 +1，不依赖可能滞后的读取
+  var payload = { state: serializeState(), owner_name: nick || currentUser.name || null, baseRev: Number(st.rev) || 0 };
   try{
-    var cur = await cloud.database.from("quiz_state").select("id,state").limit(1);
-    if(cur.error) throw cur.error;
-    var row = cur.data && cur.data[0];
-    var remoteRev = (row && row.state && Number(row.state.rev)) || 0;
-    // 上传前复查：云端版本比本地基数新 → 另一台设备推过，必须用户拍板
-    if(row && !force && remoteRev > (Number(st.rev) || 0)){
-      if(silent){
-        setSync("error", "云端有更新");
-        return;
-      }
-      var useLocal = false;
-      try{
-        useLocal = confirm("云端有另一台设备的更新。\n\n确定：用本地进度覆盖云端\n取消：放弃上传，改用云端进度");
-      }catch(e){ useLocal = false; }
-      if(!useLocal){
-        applyRemoteState(row.state);
-        return;
+    var saved = false;
+    try{
+      var out = await apiReq("PUT", "/api/state", payload);
+      st.rev = Number(out && out.rev) || (payload.baseRev + 1);
+      saved = true;
+    }catch(e){
+      if(e.status === 409 && e.data && e.data.state){
+        var remote = e.data.state;
+        if(silent && !force){
+          setSync("error", "云端有更新");
+          return;
+        }
+        if(!force){
+          var useLocal = false;
+          try{
+            useLocal = confirm("云端有另一台设备的更新。\n\n确定：用本地进度覆盖云端\n取消：采用云端进度");
+          }catch(e2){ useLocal = false; }
+          if(!useLocal){
+            applyRemoteState(remote);
+            return;
+          }
+        }
+        // 以冲突响应里的云端版本号为新基数直接覆盖
+        payload.baseRev = Number(e.data.rev) || Number(remote.rev) || 0;
+        payload.state = serializeState();
+        var out2 = await apiReq("PUT", "/api/state", payload);
+        st.rev = Number(out2 && out2.rev) || (payload.baseRev + 1);
+        saved = true;
+      }else{
+        throw e;
       }
     }
-    payload.state.rev = remoteRev + 1;
-    if(row){
-      var up = await cloud.database.from("quiz_state").update(payload).eq("id", row.id).select();
-      if(up.error) throw up.error;
-      if(!up.data || !up.data.length) throw new Error("云端拒绝了写入");
-    }else{
-      var ins = await cloud.database.from("quiz_state").insert(payload).select();
-      if(ins.error) throw ins.error;
-    }
-    st.rev = remoteRev + 1;
+    if(!saved) return;
     persistLocal();
     retryCount = 0;
     if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
     setSync("saved");
-    syncBlocked = false;   // 推送成功即恢复，允许后续拉取
+    syncBlocked = false;
     lastSyncAt = Number(st.updatedAt) || 0;
   }catch(e){
     setSync("error");
@@ -2981,14 +2992,13 @@ async function pushNow(silent, force){
     scheduleRetry();
   }
 }
-var retryTimer = null, retryCount = 0;
 function scheduleRetry(){
   if(retryTimer || retryCount >= 3) return;
   var delay = [2000, 5000, 10000][retryCount];
   retryCount++;
   retryTimer = setTimeout(function(){ retryTimer = null; pushNow(true); }, delay);
 }
-// 应用云端状态（不触发上传）
+// 应用服务器状态（不触发上传）
 function applyRemoteState(remote){
   applyingRemote = true;
   st = normalizeState(remote);
@@ -2999,23 +3009,22 @@ function applyRemoteState(remote){
   lastSyncAt = Number(st.updatedAt) || 0;
 }
 function schedulePush(){
-  if(!cloud || !currentUser || applyingRemote) return;
+  if(!canSync() || applyingRemote) return;
   clearTimeout(pushTimer);
-  // 整份状态约 39KB，逐题推送在弱网下很浪费；4 秒内的连续作答合并成一次
+  // 整份状态约 40KB，逐题推送在弱网下很浪费；4 秒内的连续作答合并成一次
   pushTimer = setTimeout(function(){ pushTimer = null; pushNow(); }, 4000);
 }
 // 上次同步失败时，提交答案就立刻再试一次（不等 4 秒防抖）
 function requestSync(urgent){
-  if(!cloud || !currentUser || applyingRemote) return;
+  if(!canSync() || applyingRemote) return;
   clearTimeout(pushTimer);
   pushTimer = null;
   if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
   if(urgent){ pushNow(true); return; }
   pushTimer = setTimeout(function(){ pushTimer = null; pushNow(); }, 4000);
 }
-var syncBusy = false;
 async function syncNow(){
-  if(!cloud || !currentUser){ toast("登录后才能同步"); return; }
+  if(!canSync()){ toast("登录后才能同步"); return; }
   if(syncBusy) return;
   syncBusy = true;
   syncBlocked = false;
@@ -3026,8 +3035,8 @@ async function syncNow(){
   try{
     await pushNow(false);
     if(syncState !== "saved") throw new Error("push-failed");
-    toast("已同步到云端");
-    pullRemote();          // 顺带检查云端是否有更新版本
+    toast("已同步到服务器");
+    pullRemote();          // 顺带检查服务器是否有更新版本
   }catch(e){
     setSync("error");
     toast("同步失败，请检查网络后重试");
@@ -3049,13 +3058,11 @@ document.addEventListener("visibilitychange", function(){
 window.addEventListener("pagehide", flushPush);
 
 async function syncOnLogin(){
-  if(!cloud || !currentUser) return;
+  if(!canSync()) return;
   setSync("saving");
   try{
-    var res = await cloud.database.from("quiz_state").select("id,state").limit(1);
-    if(res.error) throw res.error;
-    var row = res.data && res.data[0];
-    var remote = row && row.state;
+    var res = await apiReq("GET", "/api/state");
+    var remote = res && res.state;
     syncBlocked = false;
     var rRev = remote ? (Number(remote.rev) || 0) : 0;
     var lRev = Number(st.rev) || 0;
@@ -3080,13 +3087,12 @@ async function syncOnLogin(){
 }
 
 async function pullRemote(){
-  if(!cloud || !currentUser || pushTimer) return;
+  if(!canSync() || pushTimer) return;
   try{
-    var res = await cloud.database.from("quiz_state").select("state").limit(1);
-    if(res.error) return;
-    syncBlocked = false;
-    var remote = res.data && res.data[0] && res.data[0].state;
+    var res = await apiReq("GET", "/api/state");
+    var remote = res && res.state;
     if(!remote) return;
+    syncBlocked = false;
     var rRev = Number(remote.rev) || 0;
     var lRev = Number(st.rev) || 0;
     var rTime = Number(remote.updatedAt) || 0;
@@ -3101,7 +3107,7 @@ async function pullRemote(){
         if(!useRemote){
           syncBlocked = false;
           lastSyncAt = rTime;
-          pushNow(false, true);   // 用户已选择覆盖云端
+          pushNow(false, true);
           return;
         }
       }
@@ -3111,104 +3117,44 @@ async function pullRemote(){
 }
 
 /* ---------- auth actions ---------- */
-var cdTimer = null, cdLeft = 0;
-function startCountdown(sec){
-  var b = authEl("btnSend");
-  cdLeft = sec; b.disabled = true; b.textContent = cdLeft + "s 后重发";
-  clearInterval(cdTimer);
-  cdTimer = setInterval(function(){
-    cdLeft--;
-    if(cdLeft <= 0){ clearInterval(cdTimer); b.disabled = false; b.textContent = "获取验证码"; return; }
-    b.textContent = cdLeft + "s 后重发";
-  }, 1000);
-}
-function resetSendBtn(){
-  clearInterval(cdTimer);
-  var b = authEl("btnSend");
-  if(b){ b.disabled = false; b.textContent = "获取验证码"; }
-}
-
-async function sendCode(){
-  setAuthErr("");
-  if(!cloud){ setAuthErr("云服务未就绪，请刷新页面重试"); return; }
-  var phone = (authEl("phone").value || "").trim();
-  if(!/^1\d{10}$/.test(phone)){ setAuthErr("请输入正确的 11 位手机号"); return; }
-  var b = authEl("btnSend");
-  b.disabled = true; b.textContent = "发送中…";
-  try{
-    var res = await cloud.auth.sendOtp({ phone: phone });
-    if(res.error){ resetSendBtn(); setAuthErr(res.error.message || "验证码发送失败，请稍后重试"); return; }
-    pendingOtp = { phone: phone, verificationId: res.data.verificationId, isExistingUser: res.data.isExistingUser };
-    startCountdown(60);
-  }catch(e){
-    resetSendBtn();
-    setAuthErr("验证码发送失败，请检查网络后重试");
-  }
+function shapeUser(u){
+  if(!u) return null;
+  var username = u.username || u.id || "";
+  return {
+    id: u.id || username,
+    username: username,
+    name: u.name || u.displayName || username || "同学",
+    mustChangePassword: !!u.mustChangePassword
+  };
 }
 
 async function doLogin(){
   setAuthErr("");
-  if(!cloud){ setAuthErr("云服务未就绪，请刷新页面重试"); return; }
-  var phone = (authEl("phone").value || "").trim();
-  var code = (authEl("code").value || "").trim();
-  if(!pendingOtp || pendingOtp.phone !== phone){ setAuthErr("请先点击「获取验证码」"); return; }
-  if(!/^\d{4,6}$/.test(code)){ setAuthErr("请输入收到的验证码"); return; }
+  var u = (authEl("username").value || "").trim();
+  var p = authEl("password").value || "";
+  if(!u || !p){ setAuthErr("请输入账号和密码"); return; }
   var btn = authEl("btnLogin");
   btn.disabled = true; btn.textContent = "登录中…";
   try{
-    var res = await cloud.auth.verifyOtp({
-      phone: pendingOtp.phone,
-      verificationId: pendingOtp.verificationId,
-      isExistingUser: pendingOtp.isExistingUser,
-      token: code
-    });
-    if(res.error){
-      btn.disabled = false; btn.textContent = "登录 / 注册";
-      setAuthErr(res.error.message || "验证码不正确，请重试");
-      return;
-    }
-    pendingOtp = null;
-    var s = await cloud.auth.getSession();
-    if(s.error || !s.data){
-      btn.disabled = false; btn.textContent = "登录 / 注册";
-      setAuthErr("登录状态获取失败，请重试");
-      return;
-    }
-    btn.disabled = false; btn.textContent = "登录 / 注册";
-    await enterApp(s.data);
+    var r = await apiReq("POST", "/api/user/login", { username: u, password: p });
+    if(!r || !r.user) throw new Error("登录失败");
+    btn.disabled = false; btn.textContent = "登录";
+    authEl("password").value = "";
+    await enterApp({ user: r.user });
   }catch(e){
-    btn.disabled = false; btn.textContent = "登录 / 注册";
-    setAuthErr("登录失败，请检查网络后重试");
-  }
-}
-
-async function wechatLogin(){
-  setAuthErr("");
-  if(!cloud){ setAuthErr("云服务未就绪，请刷新页面重试"); return; }
-  var btn = authEl("btnWx");
-  btn.disabled = true;
-  try{
-    var back = new URL(location.href);
-    ["code", "state", "provider"].forEach(function(k){ back.searchParams.delete(k); });
-    var res = await cloud.auth.signInWithOAuth({ provider: "wechat", redirectTo: back.toString() });
-    if(res.error){
-      btn.disabled = false;
-      setAuthErr(res.error.message || "微信登录暂不可用，请使用手机号登录");
-      return;
-    }
-    location.assign(res.data.url);
-  }catch(e){
-    btn.disabled = false;
-    setAuthErr("微信登录暂不可用，请使用手机号登录");
+    btn.disabled = false; btn.textContent = "登录";
+    if(e && e.status === 401) setAuthErr("账号或密码不正确");
+    else if(e && e.network) setAuthErr("无法连接服务器，请稍后重试");
+    else setAuthErr((e && e.message) || "登录失败，请稍后重试");
   }
 }
 
 async function doLogout(){
-  if(!cloud || !currentUser) return;
-  if(!confirm("退出登录？进度已保存在云端，换个账号登录会看到各自的数据。")) return;
+  if(!currentUser) return;
+  if(!confirm("退出登录？进度已保存在服务器，下次登录可继续。")) return;
   clearTimeout(pushTimer); pushTimer = null;
-  await pushNow(true);
-  try{ await cloud.auth.signOut(); }catch(e){}
+  try{ await pushNow(true); }catch(e){}
+  try{ await apiReq("POST", "/api/user/logout", {}); }catch(e){}
   currentUser = null;
   clearInterval(restTimer);
   showAuth();
@@ -3217,32 +3163,51 @@ async function doLogout(){
 }
 
 async function restoreAuth(){
-  if(!cloud) return null;
-  var url = new URL(location.href);
-  if(!url.searchParams.has("code") && !url.searchParams.has("error")){
-    var s = await cloud.auth.getSession();
-    return (s.error || !s.data) ? null : s.data;
+  try{
+    var r = await apiReq("GET", "/api/user/me");
+    return (r && r.user) ? { user: r.user } : null;
+  }catch(e){
+    if(e && e.status === 401) return null;
+    throw e;
   }
-  var provider = url.searchParams.get("provider");
-  if(provider !== "wechat" && provider !== "workbuddy"){
-    setAuthErr("登录回调参数不完整，请重新登录。");
-    return null;
+}
+
+async function submitUserPasswordChange(){
+  if(!currentUser) return;
+  var oldEl = authEl("pwOld"), newEl = authEl("pwNew"), newEl2 = authEl("pwNew2");
+  var oldP = oldEl ? oldEl.value : "";
+  var newP = newEl ? newEl.value : "";
+  var newP2 = newEl2 ? newEl2.value : "";
+  if(!oldP){ toast("请输入当前密码"); return; }
+  if(newP.length < 6){ toast("新密码至少 6 位"); return; }
+  if(newP !== newP2){ toast("两次输入的新密码不一致"); return; }
+  var btn = authEl("btnPwdChange");
+  if(btn){ btn.disabled = true; btn.textContent = "更新中…"; }
+  try{
+    var r = await apiReq("POST", "/api/user/change-password", { oldPassword: oldP, newPassword: newP });
+    if(r && r.user) currentUser = shapeUser(r.user);
+    else if(currentUser) currentUser.mustChangePassword = false;
+    if(oldEl) oldEl.value = "";
+    if(newEl) newEl.value = "";
+    if(newEl2) newEl2.value = "";
+    if(btn){ btn.disabled = false; btn.textContent = "更新密码"; }
+    toast("密码已更新");
+    save(); render();
+  }catch(e){
+    if(btn){ btn.disabled = false; btn.textContent = "更新密码"; }
+    toast(e && e.message ? e.message : "修改失败，请稍后重试");
   }
-  var fn = provider === "wechat" ? cloud.auth.handleWechatWebCallback : cloud.auth.handleWorkBuddyCallback;
-  if(typeof fn !== "function"){ setAuthErr("当前登录方式暂不可用，请改用手机号登录。"); return null; }
-  var res = await fn.call(cloud.auth);
-  if(res.error){ setAuthErr(res.error.message || "登录失败，请重试"); return null; }
-  if(res.data){
-    ["code", "state", "provider"].forEach(function(k){ url.searchParams.delete(k); });
-    history.replaceState(null, "", url.pathname + url.search + url.hash);
-    var s2 = await cloud.auth.getSession();
-    return (s2.error || !s2.data) ? null : s2.data;
-  }
-  return null;
+}
+
+function maybePromptPasswordChange(){
+  if(DEMO || OFFLINE || !currentUser || !currentUser.mustChangePassword) return false;
+  var m = document.getElementById("mPwd");
+  if(!m) return false;
+  m.hidden = false;
+  return true;
 }
 
 function enterOffline(){
-  cloud = null;
   try{ localStorage.setItem(USER_KEY, "offline"); }catch(e){}
   st = load();
   st = st ? normalizeState(st) : freshState();
@@ -3262,16 +3227,17 @@ function enterOffline(){
 
 async function enterApp(session){
   if(!session || !session.user){ showAuth(); return; }
-  var uid = session.user.id || session.user.userId || "";
+  var user = shapeUser(session.user);
+  var uid = user.id || "";
   var last = null;
   try{ last = localStorage.getItem(USER_KEY); }catch(e){}
   if(last && uid && last !== uid){
     st = freshState();
     st.updatedAt = 0;
   }
-  if(uid){ try{ localStorage.setItem(USER_KEY, uid); }catch(e){} }
+  try{ if(uid) localStorage.setItem(USER_KEY, uid); }catch(e){}
   try{ localStorage.setItem(KEY, JSON.stringify(serializeState())); }catch(e){}
-  currentUser = session.user;
+  currentUser = user;
   renderUser();
   await syncOnLogin();
   hideAuth();
@@ -3279,36 +3245,26 @@ async function enterApp(session){
   startRestTimer();
   setTimeout(function(){
     if(needNickname()){ openNick(true); }
+    else if(maybePromptPasswordChange()){ }
     else { afterNickFlow(); }
   }, 500);
 }
 
 /* auth bindings */
 (function bindAuth(){
-  if(authEl("btnSend")) authEl("btnSend").addEventListener("click", sendCode);
   if(authEl("btnLogin")) authEl("btnLogin").addEventListener("click", doLogin);
-  if(authEl("btnWx")) authEl("btnWx").addEventListener("click", wechatLogin);
   if(authEl("btnLogout")) authEl("btnLogout").addEventListener("click", doLogout);
-  if(authEl("btnOffline")) authEl("btnOffline").addEventListener("click", enterOffline);
-  if(authEl("phone")) authEl("phone").addEventListener("input", function(e){
-    e.target.value = e.target.value.replace(/\D/g, "").slice(0, 11);
-    setAuthErr("");
+  if(authEl("password")) authEl("password").addEventListener("keydown", function(e){
+    if(e.key === "Enter"){ e.preventDefault(); doLogin(); }
   });
-  if(authEl("code")){
-    authEl("code").addEventListener("input", function(e){
-      e.target.value = e.target.value.replace(/\D/g, "").slice(0, 6);
-      setAuthErr("");
-    });
-    authEl("code").addEventListener("keydown", function(e){
-      if(e.key === "Enter"){ e.preventDefault(); doLogin(); }
-    });
-  }
+  if(authEl("username")) authEl("username").addEventListener("keydown", function(e){
+    if(e.key === "Enter"){ e.preventDefault(); var p = authEl("password"); if(p) p.focus(); }
+  });
 })();
 
 document.addEventListener("visibilitychange", function(){
   if(document.visibilityState === "visible" && currentUser) pullRemote();
 });
-
 /* ---------- 每日战报 / 休息提醒 / 连对 ---------- */
 var TIPS = [
   "错题本不是收藏夹，隔天再翻一遍才算真的收下。",
@@ -3450,6 +3406,7 @@ function fireCombo(n){
 var nickForce = false;
 function needNickname(){
   if(DEMO || OFFLINE) return false;
+  if(currentUser && currentUser.username) return false;   // 账号密码版：姓名由管理员分配，不强制起昵称
   var n = (st && st.nickname ? String(st.nickname).trim() : "");
   return !n || n === "匿名同学" || n === "同学" || n === "未登录";
 }
@@ -3481,7 +3438,7 @@ async function saveNick(){
   toast("昵称已更新");
   var wasForce = nickForce;
   nickForce = false;
-  if(cloud && currentUser) await pushNow(true);
+  if(canSync()) await pushNow(true);
   if(wasForce) setTimeout(afterNickFlow, 320);
 }
 
@@ -3607,8 +3564,8 @@ async function sendFeedback(){
 }
 
 /* ---------- v1.0：版本标记与更新公告 ---------- */
-var VER = "2.9.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
-var UPDATE_NOTICE = {"version":"2.9.0","title":"平台下线公告","sub":"由于平台额度耗尽，开发者无力承担扩容成本，本平台将于今日下线，请及时导出进度。","items":["请尽快在「我的 → 进度备份」点击「导出进度 JSON」保存到本地，避免数据丢失","感谢大家一直以来的使用与支持，给大家带来不便，敬请谅解"]};                // 公告内容单一来源 app/notice.json（构建注入）
+var VER = "3.1.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
+var UPDATE_NOTICE = {"version":"3.1.0","title":"极速模式可自动跳题，进度可单独重置","sub":"两个与刷题效率相关的更新：","items":["「我的 → 学习设置」新增「答对自动下一题」开关：仅在极速模式下生效，答对后自动进入下一题，答错与「不会」仍停在本题看解析","「我的」新增「重置题库进度」：选择题库后可清空已练题数、正确率与错题本；有分库的题库可在下拉里只重置某一个分库","重置只清练习进度，收藏、打卡日历与累计数据都会保留"]};                // 公告内容单一来源 app/notice.json（构建注入）
 function needUpdateNotice(){
   try{ return localStorage.getItem(VER_KEY) !== VER; }catch(e){ return true; }
 }
@@ -3652,6 +3609,18 @@ function bindModals(){
   if(gel("quotaLater")) gel("quotaLater").addEventListener("click", function(){ gel("mQuota").hidden = true; });
   if(gel("quotaOwn")) gel("quotaOwn").addEventListener("click", goOwnApi);
   if(gel("mSponsor")) gel("mSponsor").addEventListener("click", function(e){ if(e.target === this) this.hidden = true; });
+  if(gel("pwdLater")) gel("pwdLater").addEventListener("click", function(){ gel("mPwd").hidden = true; });
+  if(gel("pwdGo")) gel("pwdGo").addEventListener("click", function(){
+    gel("mPwd").hidden = true;
+    st.tab = "me"; save(); render();
+    window.scrollTo({ top: 0, behavior: "smooth" });
+    setTimeout(function(){
+      var card = gel("mePassword");
+      if(card && card.scrollIntoView){ try{ card.scrollIntoView({ behavior: "smooth", block: "start" }); }catch(e){} }
+      var el = gel("pwOld"); if(el){ try{ el.focus(); }catch(e){} }
+    }, 120);
+  });
+  if(gel("mPwd")) gel("mPwd").addEventListener("click", function(e){ if(e.target === this) this.hidden = true; });
   if(gel("spLater")) gel("spLater").addEventListener("click", function(){ gel("mSponsor").hidden = true; });
   if(gel("spOk")) gel("spOk").addEventListener("click", function(){ gel("mSponsor").hidden = true; });
   if(gel("mDailyOk")) gel("mDailyOk").addEventListener("click", function(){ gel("mDaily").hidden = true; });
@@ -3831,6 +3800,36 @@ function streakDays(goal){
   return n;
 }
 
+function resetBankOptions(){
+  var banks = DATA.banks.filter(function(b){ return b.ready && b.count; });
+  var sel = st.activeBank;
+  var known = banks.some(function(b){
+    return b.id === sel || unitBanksOf(b.id).some(function(u){ return u.id === sel; });
+  });
+  if(!known && banks.length) sel = banks[0].id;
+  var opt = function(v, label){
+    return '<option value="' + esc(v) + '"' + (v === sel ? ' selected' : '') + '>' + esc(label) + '</option>';
+  };
+  return banks.map(function(b){
+    var units = unitBanksOf(b.id);
+    var sum = bankSummary(b.id);
+    var head = opt(b.id, b.name + (units.length ? '（总库）' : '') + ' · 已练 ' + sum.practiced + '/' + sum.total);
+    var subs = units.map(function(u){
+      var us = bankSummary(u.id);
+      return opt(u.id, '　└ ' + u.unit + ' · 已练 ' + us.practiced + '/' + u.count);
+    }).join("");
+    return head + subs;
+  }).join("");
+}
+function resetHint(scopeId){
+  var bankId = String(scopeId || "").split("@")[0];
+  var b = BANK_MAP[bankId];
+  if(!b) return "";
+  var u = (scopeId && scopeId !== bankId) ? BANK_MAP[scopeId] : null;
+  var sum = bankSummary(scopeId || bankId);
+  var where = u ? ('「' + b.name + ' · ' + u.unit + '」') : ('「' + b.name + '」');
+  return '将清空' + where + '的练习进度：已练 ' + sum.practiced + ' 题记录、出题队列与错题本；收藏、打卡日历与累计数据保留。此操作不可撤销。';
+}
 function meHTML(){
   var goal = (st.settings && st.settings.goal) || 20;
   var tk = todayKey();
@@ -3852,6 +3851,21 @@ function meHTML(){
     html += '<div class="card"><div class="sec">离线版 <span>无需登录</span></div>'
           + '<div class="shade" style="margin-top:0">进度只保存在本机浏览器；换设备或清缓存前，请在题库页或下方「进度备份」导出 JSON，之后导入即可恢复。</div></div>';
   }
+  if(!DEMO && !OFFLINE && currentUser){
+    var _uname = esc(currentUser.username || currentUser.id || "");
+    html += '<div class="card" id="mePassword"><div class="sec">账号安全 <span>账号 ' + _uname + '</span></div>';
+    if(currentUser.mustChangePassword){
+      html += '<div class="aiquota" style="border-left-color:var(--danger);color:var(--danger)">你仍在使用管理员发放的初始密码，请立即在下方更新密码。</div>';
+    }
+    html += '<div class="aifield"><label>当前密码</label>'
+          + '<input id="pwOld" type="password" placeholder="请输入当前密码" autocomplete="current-password"></div>'
+          + '<div class="aifield"><label>新密码</label>'
+          + '<input id="pwNew" type="password" placeholder="至少 6 位" autocomplete="new-password"></div>'
+          + '<div class="aifield"><label>确认新密码</label>'
+          + '<input id="pwNew2" type="password" placeholder="再输入一次新密码" autocomplete="new-password"></div>'
+          + '<div class="actions" style="margin-top:10px"><button class="btn primary sm" id="btnPwdChange" type="button">更新密码</button></div>'
+          + '<div class="shade">修改后其他设备上的登录会失效，需要用新密码重新登录；进度仍保存在服务器。</div></div>';
+  }
   html += '<div class="card"><div class="sec">今日目标 <span>每天 ' + goal + ' 题</span></div>'
         + '<div class="goal-row"><span>' + tp + ' / ' + goal + '</span>'
         + '<div class="bar"><i style="width:' + Math.min(100, tp / goal * 100) + '%"></i></div>'
@@ -3869,6 +3883,9 @@ function meHTML(){
         + '<div class="set-row"><div><b>极速模式</b>'
         + '<small>点选项立即判分，不用再点「提交作答」；适合快速过题</small></div>'
         + '<label class="switch"><input type="checkbox" id="fastSwitch"' + (st.settings && st.settings.instant ? ' checked' : '') + '><i></i></label></div>'
+        + '<div class="set-row set-sub"><div><b>答对自动下一题</b>'
+        + '<small>仅极速模式生效：答对后短暂停留自动进入下一题；答错与「不会」仍停在本题看解析</small></div>'
+        + '<label class="switch"><input type="checkbox" id="autoNextSwitch"' + (st.settings && st.settings.autoNext ? ' checked' : '') + '><i></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>错题间隔复习</b>'
         + '<small>开启后，错题会按 1 / 2 / 4 / 7 / 15 天自动回到练习队列</small></div>'
         + '<label class="switch"><input type="checkbox" id="srsSwitch"' + (st.settings && st.settings.srs ? ' checked' : '') + '><i></i></label></div>'
@@ -3961,6 +3978,13 @@ function meHTML(){
         + '<button class="btn ghost sm" id="btnRestore" type="button">导入进度</button>'
         + '<input type="file" id="restoreFile" accept=".json,application/json" hidden></div>'
         + '<div class="shade">导出含各题库进度与设置，不含 API Key 等本机配置；导入前建议先导出备份。</div></div>';
+  html += '<div class="card"><div class="sec">重置题库进度 <span>清空已练与错题本</span></div>'
+        + '<div class="aifield"><label>选择题库</label>'
+        + '<select id="resetBank">' + resetBankOptions() + '</select></div>'
+        + '<div class="shade" id="resetHint">' + esc(resetHint(st.activeBank)) + '</div>'
+        + '<div class="actions" style="margin-top:10px">'
+        + '<button class="btn ghost sm danger" id="btnResetProgress" type="button">重置该题库进度</button></div>'
+        + '<div class="shade">若有分库（按套卷），可在下拉里选择只重置某一个分库。重置把「已练 / 正确率 / 错题本」清零并重新洗牌出题；收藏、打卡日历与累计数据保留。</div></div>';
   html += '<div class="card"><div class="set-row"><div><b>赞助开发者</b>'
         + '<small>如果这个题库帮到了你，可以扫码请作者喝杯咖啡；完全自愿，不影响任何功能</small></div>'
         + '<button class="btn ghost sm" id="meSponsor" type="button">去看看</button></div></div>';
@@ -4003,6 +4027,34 @@ function bindMe(){
     st.settings.srs = !!sw.checked;
     save();
     toast(sw.checked ? "已开启间隔复习" : "已关闭间隔复习");
+  });
+  var an = gel("autoNextSwitch");
+  if(an) an.addEventListener("change", function(){
+    st.settings.autoNext = !!an.checked;
+    save();
+    toast(an.checked ? "答对后将自动进入下一题" : "已关闭答对自动下一题");
+  });
+  var rb = gel("resetBank");
+  if(rb) rb.addEventListener("change", function(){
+    var hint = gel("resetHint");
+    if(hint) hint.textContent = resetHint(rb.value);
+  });
+  if(gel("btnResetProgress")) gel("btnResetProgress").addEventListener("click", function(){
+    var sid = (gel("resetBank") || {}).value || st.activeBank;
+    if(!BANK_MAP[sid]){ toast("题库不存在"); return; }
+    if(!confirm(resetHint(sid) + "\n\n确定重置？")) return;
+    var wasActive = (sid === st.activeBank);
+    var renamed = resetBankProgress(sid);
+    st.review = null;
+    save();
+    if(wasActive){
+      st.tab = "practice";
+      if(!st.queue.length && !renamed){ ensureBankData(sid).then(function(){ render(); }); }
+      serveNext();
+    }else{
+      render();
+    }
+    toast(wasActive ? "已重置「" + BANK_MAP[sid].name + "」进度" : "已重置该题库进度，切换题库后生效");
   });
   if(gel("btnAiSave")) gel("btnAiSave").addEventListener("click", function(){
     var ep = (gel("aiEndpoint").value || "").trim().replace(/\/+$/, "");
@@ -4107,6 +4159,11 @@ function bindMe(){
     });
   });
   var f = gel("meFeedback"); if(f) f.addEventListener("click", openFeedback);
+  if(gel("btnPwdChange")) gel("btnPwdChange").addEventListener("click", submitUserPasswordChange);
+  ["pwNew", "pwNew2"].forEach(function(id){
+    var el = gel(id);
+    if(el) el.addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); submitUserPasswordChange(); } });
+  });
   var spBtn = gel("meSponsor"); if(spBtn) spBtn.addEventListener("click", function(){ openSponsor(false); });
   var cv = gel("radar");
   if(cv){
@@ -4555,6 +4612,71 @@ function runSelfTest(){
        OFFLINE ? "离线版赞助素材已内嵌" : "赞助素材按需加载（含 sharecode 查询）", _spImg ? (_spImg.getAttribute("src") || "").slice(0, 30) : "");
     gel("mSponsor").hidden = true;
     try{ localStorage.removeItem(sponsorFlagKey()); }catch(e){}
+    // 15) 新增：答对自动下一题开关 + 重置题库进度入口
+    ok(normalizeSettings({}).autoNext === false && normalizeSettings({ autoNext: true }).autoNext === true,
+       "设置 autoNext 默认关闭、可开启");
+    ok(typeof resetBankProgress === "function" && typeof resetHint === "function" && typeof resetBankOptions === "function",
+       "重置题库进度函数存在");
+    var _meH = meHTML();
+    ok(_meH.indexOf('id="autoNextSwitch"') >= 0 && _meH.indexOf('id="resetBank"') >= 0 && /重置该题库进度/.test(_meH),
+       "我的页含自动下一题开关与重置入口");
+    // 16) 重置题库进度：清空练习进度与错题本，保留收藏
+    st = freshState();
+    var _rbid = st.activeBank;
+    st.used = [1, 2]; st.stats.answered = 2; st.stats.correct = 1;
+    st.mistakes = { 1: { picked: 0, passed: false, ts: 1, stage: 0, due: 1, n: 1 } };
+    st.marks = { 3: 1 };
+    st.banks[_rbid] = snapshotBank();
+    ok(/已练 2 题/.test(resetHint(_rbid)), "重置提示显示当前已练题数", resetHint(_rbid).slice(0, 20));
+    resetBankProgress(_rbid);
+    ok(st.used.length === 0 && st.stats.answered === 0 && !Object.keys(st.mistakes).length,
+       "重置清空已练 / 正确率 / 错题本");
+    ok(Object.keys(st.marks).length === 1 && !!st.marks[3], "重置保留收藏");
+    // 17) 极速模式 + 开关：答对自动切题；答错与一般模式不切
+    var _st0 = window.setTimeout;
+    var spyNext = function(){
+      var cap = null;
+      window.setTimeout = function(fn, ms){
+        if(ms === AUTO_NEXT_DELAY){ cap = fn; return 0; }
+        return _st0(fn, ms);
+      };
+      return function(){ window.setTimeout = _st0; return cap; };
+    };
+    // 自检时题库是懒加载的（QS 为空），这里临时注入三道假题驱动答题流程
+    var _qs0 = QS, _total0 = TOTAL, _byId0 = byId;
+    var _fake = [
+      { id: 990001, no: 1, stem: "自检题 1", options: ["甲", "乙"], answer: 0, ex: "" },
+      { id: 990002, no: 2, stem: "自检题 2", options: ["甲", "乙"], answer: 1, ex: "" },
+      { id: 990003, no: 3, stem: "自检题 3", options: ["甲", "乙", "丙"], answer: 2, ex: "" }
+    ];
+    st = freshState();
+    QS = _fake; TOTAL = _fake.length;
+    byId = new Map(_fake.map(function(q){ return [q.id, q]; }));
+    st.queue = _fake.map(function(q){ return q.id; });
+    st.settings = normalizeSettings({ instant: true, autoNext: true });
+    serveNext();
+    var _cur0 = st.cur, _q0 = byId.get(_cur0);
+    var _stop0 = spyNext();
+    pick(_q0.answer);
+    var _cap0 = _stop0();
+    ok(st.revealed === true && st.picked === _q0.answer, "极速模式点选即判分");
+    ok(typeof _cap0 === "function", "极速模式答对后安排了自动切题");
+    if(typeof _cap0 === "function") _cap0();
+    ok(st.cur !== _cur0 && st.cur != null, "自动切题后已换下一题", String(st.cur));
+    var _cur1 = st.cur, _q1 = byId.get(_cur1);
+    var _stop1 = spyNext();
+    pick((_q1.answer + 1) % _q1.options.length);
+    var _cap1 = _stop1();
+    ok(!_cap1 && st.cur === _cur1 && st.revealed, "答错不自动切题，停留看解析");
+    st.settings = normalizeSettings({ instant: false, autoNext: true });
+    serveNext();
+    var _cur2 = st.cur, _q2 = byId.get(_cur2);
+    var _stop2 = spyNext();
+    pick(_q2.answer);
+    submit();
+    var _cap2 = _stop2();
+    ok(!_cap2 && st.cur === _cur2 && st.revealed && st.picked === _q2.answer, "一般模式答对不自动切题");
+    QS = _qs0; TOTAL = _total0; byId = _byId0;
   }catch(e){
     results.push({ ok: false, name: "未捕获异常: " + (e && e.message ? e.message : e), detail: "" });
   }
@@ -4581,8 +4703,7 @@ function runSelfTest(){
   if(!st.updatedAt) st.updatedAt = 0;
   st.tab = "banks";   // 懒加载：首屏停在题库选择，点「进入」再加载该库
   if(OFFLINE){
-    // 离线单文件版：完全不加载云 SDK，不登录，进度只存本机 localStorage
-    cloud = null;
+    // 离线单文件版：不登录，进度只存本机 localStorage
     try{ document.documentElement.classList.add("offline"); }catch(e){}
     document.title = "医学题库 · 抽题练习（离线版）";
     var at = document.getElementById("appTitle"); if(at) at.textContent = "离线题库 · 抽题";
@@ -4597,8 +4718,7 @@ function runSelfTest(){
     return;
   }
   if(DEMO){
-    // GitHub Pages 演示版：云接口有 Origin 白名单，跨域不可用，改为纯本地存储
-    cloud = null;
+    // GitHub Pages 演示版：纯本地存储
     currentUser = { id: "demo", name: "演示同学" };
     hideAuth();
     renderUser();
@@ -4611,17 +4731,15 @@ function runSelfTest(){
     setTimeout(afterNickFlow, 500);
     return;
   }
-  setAuthErr("正在连接云端…（网络较慢时可能需要几秒）");
-  var sdkOk = false;
-  try{ sdkOk = await loadSdk(); }catch(e){ sdkOk = false; }
-  if(!sdkOk || !initCloud()){
-    setAuthErr("云端暂时连不上，一般是网络或 CDN 波动。可以稍后刷新重试，也可以先点下面的「网络不好？先离线刷题」继续练。");
+  setAuthErr("");
+  var session = null;
+  try{
+    session = await restoreAuth();
+  }catch(e){
+    setAuthErr("无法连接服务器，请检查网络后刷新重试");
     showAuth();
     return;
   }
-  setAuthErr("");
-  var session = null;
-  try{ session = await restoreAuth(); }catch(e){ session = null; }
   if(session && session.user){ await enterApp(session); return; }
   showAuth();
 })();

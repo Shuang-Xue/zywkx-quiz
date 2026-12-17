@@ -433,6 +433,71 @@ function runSelfTest(){
        OFFLINE ? "离线版赞助素材已内嵌" : "赞助素材按需加载（含 sharecode 查询）", _spImg ? (_spImg.getAttribute("src") || "").slice(0, 30) : "");
     gel("mSponsor").hidden = true;
     try{ localStorage.removeItem(sponsorFlagKey()); }catch(e){}
+    // 15) 新增：答对自动下一题开关 + 重置题库进度入口
+    ok(normalizeSettings({}).autoNext === false && normalizeSettings({ autoNext: true }).autoNext === true,
+       "设置 autoNext 默认关闭、可开启");
+    ok(typeof resetBankProgress === "function" && typeof resetHint === "function" && typeof resetBankOptions === "function",
+       "重置题库进度函数存在");
+    var _meH = meHTML();
+    ok(_meH.indexOf('id="autoNextSwitch"') >= 0 && _meH.indexOf('id="resetBank"') >= 0 && /重置该题库进度/.test(_meH),
+       "我的页含自动下一题开关与重置入口");
+    // 16) 重置题库进度：清空练习进度与错题本，保留收藏
+    st = freshState();
+    var _rbid = st.activeBank;
+    st.used = [1, 2]; st.stats.answered = 2; st.stats.correct = 1;
+    st.mistakes = { 1: { picked: 0, passed: false, ts: 1, stage: 0, due: 1, n: 1 } };
+    st.marks = { 3: 1 };
+    st.banks[_rbid] = snapshotBank();
+    ok(/已练 2 题/.test(resetHint(_rbid)), "重置提示显示当前已练题数", resetHint(_rbid).slice(0, 20));
+    resetBankProgress(_rbid);
+    ok(st.used.length === 0 && st.stats.answered === 0 && !Object.keys(st.mistakes).length,
+       "重置清空已练 / 正确率 / 错题本");
+    ok(Object.keys(st.marks).length === 1 && !!st.marks[3], "重置保留收藏");
+    // 17) 极速模式 + 开关：答对自动切题；答错与一般模式不切
+    var _st0 = window.setTimeout;
+    var spyNext = function(){
+      var cap = null;
+      window.setTimeout = function(fn, ms){
+        if(ms === AUTO_NEXT_DELAY){ cap = fn; return 0; }
+        return _st0(fn, ms);
+      };
+      return function(){ window.setTimeout = _st0; return cap; };
+    };
+    // 自检时题库是懒加载的（QS 为空），这里临时注入三道假题驱动答题流程
+    var _qs0 = QS, _total0 = TOTAL, _byId0 = byId;
+    var _fake = [
+      { id: 990001, no: 1, stem: "自检题 1", options: ["甲", "乙"], answer: 0, ex: "" },
+      { id: 990002, no: 2, stem: "自检题 2", options: ["甲", "乙"], answer: 1, ex: "" },
+      { id: 990003, no: 3, stem: "自检题 3", options: ["甲", "乙", "丙"], answer: 2, ex: "" }
+    ];
+    st = freshState();
+    QS = _fake; TOTAL = _fake.length;
+    byId = new Map(_fake.map(function(q){ return [q.id, q]; }));
+    st.queue = _fake.map(function(q){ return q.id; });
+    st.settings = normalizeSettings({ instant: true, autoNext: true });
+    serveNext();
+    var _cur0 = st.cur, _q0 = byId.get(_cur0);
+    var _stop0 = spyNext();
+    pick(_q0.answer);
+    var _cap0 = _stop0();
+    ok(st.revealed === true && st.picked === _q0.answer, "极速模式点选即判分");
+    ok(typeof _cap0 === "function", "极速模式答对后安排了自动切题");
+    if(typeof _cap0 === "function") _cap0();
+    ok(st.cur !== _cur0 && st.cur != null, "自动切题后已换下一题", String(st.cur));
+    var _cur1 = st.cur, _q1 = byId.get(_cur1);
+    var _stop1 = spyNext();
+    pick((_q1.answer + 1) % _q1.options.length);
+    var _cap1 = _stop1();
+    ok(!_cap1 && st.cur === _cur1 && st.revealed, "答错不自动切题，停留看解析");
+    st.settings = normalizeSettings({ instant: false, autoNext: true });
+    serveNext();
+    var _cur2 = st.cur, _q2 = byId.get(_cur2);
+    var _stop2 = spyNext();
+    pick(_q2.answer);
+    submit();
+    var _cap2 = _stop2();
+    ok(!_cap2 && st.cur === _cur2 && st.revealed && st.picked === _q2.answer, "一般模式答对不自动切题");
+    QS = _qs0; TOTAL = _total0; byId = _byId0;
   }catch(e){
     results.push({ ok: false, name: "未捕获异常: " + (e && e.message ? e.message : e), detail: "" });
   }

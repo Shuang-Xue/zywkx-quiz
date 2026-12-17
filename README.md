@@ -4,7 +4,7 @@
 
 面向的是「考前一个月、手机上随时练几题」的场景，所以整体是**零依赖单文件网页**：不需要装任何东西，一个 HTML 双击就能跑。
 
-> 当前分支 **backup-selfhost**（自建服务备用方案）· 版本 **v3.0.0** · 改动见 [CHANGELOG.md](CHANGELOG.md)
+> 当前分支 **backup-selfhost**（自建服务备用方案）· 版本 **v3.1.0** · 改动见 [CHANGELOG.md](CHANGELOG.md)
 
 本分支**不依赖 WorkBuddy SDK / 云服务**：登录改为管理员发放的「账号 + 密码」，进度存在自建 SQLite，管理员后台可批量导入账号与零散新增用户。
 

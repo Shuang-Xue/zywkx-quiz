@@ -64,6 +64,7 @@ function normalizeSettings(raw){
     goal: goal,
     srs: !!s.srs,
     instant: !!s.instant,
+    autoNext: !!s.autoNext,
     wrongTopic: (typeof t === "string") ? t : "",
     wrongSort: (v === "no" || v === "worst") ? v : "recent",
     theme: (th === "dark" || th === "auto") ? th : "light",

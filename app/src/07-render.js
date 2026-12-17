@@ -120,7 +120,9 @@ function questionHTML(){
   var fast = !!(st.settings && st.settings.instant);
   if(!st.revealed){
     if(fast){
-      actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交</div>';
+      actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交'
+               + ((st.settings && st.settings.autoNext) ? '；答对后自动进入下一题' : '')
+               + '</div>';
     }else{
       actions += '<button class="btn primary" id="btnSubmit"' + (st.picked == null ? " disabled" : "") + '>提交作答<span class="kbd">Enter</span></button>';
     }
