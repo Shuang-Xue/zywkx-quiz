@@ -497,6 +497,16 @@ function runSelfTest(){
     submit();
     var _cap2 = _stop2();
     ok(!_cap2 && st.cur === _cur2 && st.revealed && st.picked === _q2.answer, "一般模式答对不自动切题");
+    // 18) 手柄控制开着但没连手柄时，render/自检不得把 A 选项画成选中高亮
+    setGamepadPref(true);          // 模拟此前开过手柄控制
+    st.queue = _fake.map(function(q){ return q.id; });
+    serveNext();
+    padRAF = 1;                    // 模拟手柄轮询循环还在跑
+    padHighlight();
+    ok(document.querySelectorAll("#view .opt.pad").length === 0, "未连手柄时不把 A 选项标成高亮");
+    ok(document.querySelectorAll("#view .opt.sel").length === 0, "未作答时不出现选中态");
+    padRAF = 0;
+    setGamepadPref(false);
     QS = _qs0; TOTAL = _total0; byId = _byId0;
   }catch(e){
     results.push({ ok: false, name: "未捕获异常: " + (e && e.message ? e.message : e), detail: "" });

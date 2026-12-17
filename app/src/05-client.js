@@ -34,8 +34,20 @@ function padAxisY(gp){
 function padHighlight(){
   var opts = document.querySelectorAll("#view .opt");
   if(!opts.length) return;
+  // 没连手柄（或手柄控制已关闭）时不画光标，并清掉可能残留的 .pad。
+  // 否则 render() 里的 padHighlight 会因为 padSel 初始为 0 把 A 选项画成高亮。
+  if(!gamepadEnabled() || !firstPad()){
+    var cleared = 0;
+    for(var c = 0; c < opts.length; c++){
+      if(opts[c].classList.contains("pad")){ opts[c].classList.remove("pad"); cleared++; }
+    }
+    if(cleared) console.debug("[pad] 无手柄，清掉残留光标", cleared);
+    padCurSeen = null;
+    return;
+  }
   if(padSel < 0 || padSel >= opts.length) padSel = 0;
   for(var i = 0; i < opts.length; i++) opts[i].classList.toggle("pad", i === padSel);
+  console.debug("[pad] 手柄已连接，画光标 sel=" + padSel + " / 共 " + opts.length + " 项");
 }
 function padSwitchTab(dir){
   var tabs = [];
