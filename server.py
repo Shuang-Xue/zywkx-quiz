@@ -663,9 +663,10 @@ class AppHandler(SimpleHTTPRequestHandler):
             self.send_json({"ok": False, "error": e.message, "message": e.message}, e.status)
         except (BrokenPipeError, ConnectionResetError):
             pass
-        except Exception:
+        except Exception as e:
             traceback.print_exc()
-            self.send_json({"ok": False, "error": "服务器内部错误", "message": "服务器内部错误"}, 500)
+            msg = "服务器内部错误：" + str(e)[:300]
+            self.send_json({"ok": False, "error": msg, "message": msg}, 500)
 
     def route(self, method, path):
         store = self.store
