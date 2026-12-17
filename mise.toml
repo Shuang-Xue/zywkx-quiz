@@ -1,0 +1,16 @@
+# Meoo 全栈应用（server 模式）部署协议：纯 Python 标准库，无第三方依赖
+[tools]
+python = "3.13"
+
+[tasks.build]
+run = "python app/build.py"
+
+[tasks.dev]
+run = "python app/build.py && python server.py --host 0.0.0.0 --port 3015 --db data/dev.db --site site"
+
+[tasks.start]
+run = "python app/build.py && python server.py --host 0.0.0.0 --port ${PORT:-9000} --site site"
+
+[meoo.deploy]
+mode = "server"
+port = 9000

@@ -1,0 +1,435 @@
+# -*- coding: utf-8 -*-
+"""Build single-file quiz app: multiple question banks -> one HTML."""
+import glob
+import json
+import os
+import re
+import shutil
+import sys
+
+ROOT = os.path.dirname(os.path.abspath(__file__))
+BASE = os.path.dirname(ROOT)
+
+# 版本号单一来源：app/VERSION；构建时写入页面与 README，并校验 CHANGELOG 顶条一致
+VERSION = open(os.path.join(ROOT, "VERSION"), encoding="utf-8").read().strip()
+if not re.match(r"^\d+\.\d+(\.\d+)?$", VERSION):
+    raise SystemExit("app/VERSION 格式不对: %r" % VERSION)
+_chg = open(os.path.join(BASE, "CHANGELOG.md"), encoding="utf-8").read()
+_m = re.search(r"^## v([0-9.]+)", _chg, re.M)
+if not _m or _m.group(1) != VERSION:
+    raise SystemExit("CHANGELOG 顶条版本 (%s) 与 VERSION (%s) 不一致" % (_m.group(1) if _m else "无", VERSION))
+_readme = os.path.join(BASE, "README.md")
+if os.path.exists(_readme):
+    _r = open(_readme, encoding="utf-8").read()
+    _r2 = re.sub(r"当前版本 \*\*v[0-9.]+\*\*", "当前版本 **v%s**" % VERSION, _r)
+    if _r2 != _r:
+        open(_readme, "w", encoding="utf-8").write(_r2)
+
+# 更新公告（版本更新弹窗）：单一来源 app/notice.json，version 必须与 VERSION 一致
+NOTICE = json.load(open(os.path.join(ROOT, "notice.json"), encoding="utf-8"))
+if NOTICE.get("version") != VERSION:
+    raise SystemExit("notice.json 的 version (%s) 与 VERSION (%s) 不一致" % (NOTICE.get("version"), VERSION))
+if not str(NOTICE.get("title") or "").strip():
+    raise SystemExit("notice.json 缺少 title")
+if not isinstance(NOTICE.get("items"), list) or not (1 <= len(NOTICE["items"]) <= 8) \
+        or any(not str(x).strip() for x in NOTICE["items"]):
+    raise SystemExit("notice.json 的 items 需为 1–8 条非空文本")
+if re.search(r"</?(script|style|iframe|object|embed)\b", json.dumps(NOTICE, ensure_ascii=False), re.I):
+    raise SystemExit("notice.json 含不允许的标签")
+
+
+def esc_html(s):
+    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def load_explain(xdir):
+    """解析文件：每行 题号<TAB>解析。返回 (map, errors)。格式问题不静默跳过。"""
+    out, errs = {}, []
+    if not os.path.isdir(xdir):
+        return out, errs
+    for f in sorted(glob.glob(os.path.join(xdir, "*.txt"))):
+        fn = os.path.basename(f)
+        for ln, line in enumerate(open(f, encoding="utf-8"), 1):
+            raw = line.rstrip("\n").strip()
+            if not raw or raw.startswith("#"):
+                continue
+            parts = raw.split("\t", 1)
+            if len(parts) != 2:
+                errs.append("%s:%d 缺少 TAB 分隔" % (fn, ln))
+                continue
+            try:
+                no = int(parts[0].strip())
+            except ValueError:
+                errs.append("%s:%d 题号不是整数: %r" % (fn, ln, parts[0][:20]))
+                continue
+            txt = parts[1].strip()
+            if not txt:
+                errs.append("%s:%d 解析为空" % (fn, ln))
+                continue
+            if no in out:
+                errs.append("%s:%d 题号 %d 重复" % (fn, ln, no))
+                continue
+            out[no] = txt
+    return out, errs
+
+
+def validate_bank(qs, bank_id):
+    """题库结构校验。返回错误列表（空 = 通过）。"""
+    errs = []
+    ids, nos = set(), set()
+    for i, q in enumerate(qs):
+        tag = "%s#%s" % (bank_id, q.get("no", i) if isinstance(q, dict) else i)
+        if not isinstance(q, dict):
+            errs.append("%s 不是对象" % tag); continue
+        qid = q.get("id")
+        if isinstance(qid, bool) or not isinstance(qid, int):
+            errs.append("%s id 不是整数: %r" % (tag, qid))
+        elif qid in ids:
+            errs.append("%s id 重复: %s" % (tag, qid))
+        else:
+            ids.add(qid)
+        no = q.get("no")
+        if isinstance(no, bool) or not isinstance(no, int):
+            errs.append("%s no 不是整数: %r" % (tag, no))
+        elif no in nos:
+            errs.append("%s no 重复: %s" % (tag, no))
+        else:
+            nos.add(no)
+        stem = q.get("stem")
+        if not isinstance(stem, str) or not stem.strip():
+            errs.append("%s 题干为空或非字符串" % tag)
+        opts = q.get("options")
+        if not isinstance(opts, list) or not (2 <= len(opts) <= 6):
+            errs.append("%s 选项数不对: %r" % (tag, opts if not isinstance(opts, list) else len(opts)))
+        elif any((not isinstance(o, str)) or (not o.strip()) for o in opts):
+            errs.append("%s 存在空选项" % tag)
+        ans = q.get("answer")
+        if isinstance(ans, bool) or not isinstance(ans, int):
+            errs.append("%s answer 不是整数: %r" % (tag, ans))
+        elif isinstance(opts, list) and not (0 <= ans < len(opts)):
+            errs.append("%s answer 越界: %r (选项 %d)" % (tag, ans, len(opts)))
+    return errs
+
+
+# ---------------- 题库定义 ----------------
+# 新增题库：复制一段配置，把 questions.json 与 explain/*.txt 放进 banks/<id>/
+WAKE_TOPICS = [
+    ("肛肠", r"痔|肛|瘘|漏管|脱肛|息肉痔|锁肛"),
+    ("皮肤病", r"蛇串疮|白疕|白庀|湿疮|湿疹|瘾疹|疥疮|癣|梅毒|淋病|尖锐湿疣|热疮|药毒|接触性皮炎|粉刺|痤疮|油风|白屑风|黄褐斑|黧黑斑|白癜风|白驳风|日晒疮|猫眼疮|瓜藤缠|扁平苔藓|风热疮|紫白癜风|酒齄鼻|鼠乳|疣目|鸡眼"),
+    ("周围血管", r"脱疽|筋瘤|股肿|臁疮|青蛇毒|血栓性|静脉曲张|动脉硬化|脉管炎"),
+    ("乳房", r"乳痈|乳癖|乳岩|乳核|乳衄|乳漏|乳疬|乳痨|乳房|乳头"),
+    ("泌尿男科", r"子痈|子痰|精浊|精癃|前列腺|水疝|囊痈|阴茎痰核|血精|不育|阳痿|早泄|尿石|石淋|睾丸|附睾|精室|精索|遗精"),
+    ("急腹症", r"肠痈|阑尾|胆囊|胆胀|胰腺|急腹症|肠梗阻"),
+    ("外伤", r"烧伤|烫伤|冻疮|冻伤|毒蛇|蛇伤|破伤风|蜂螫|虫咬|蜈蚣|褥疮|跌打|金刃"),
+    ("瘿瘤岩", r"瘿|瘤|岩|失荣"),
+    ("疮疡", r"痈|疽|疔|疖|丹毒|流注|溃疡|脓|走黄|内陷|瘰疬|流痰|发背"),
+]
+
+NEIKE_XT_TOPICS = [
+    ("呼吸生理与功能", r"VA/Q|肺功能|FEV1|FVC|残气|肺总量|弥散|呼吸面积|肺下界|胸骨|呼吸运动|呼吸中枢|化学感受器|低氧|缺氧|氧合|PaO2|PaCO2|血气|酸碱|阴离子间隙|呼吸音|肺容积|潮气量|功能残气|通气/血流|肺段|肺叶|肺门|肺泡|肺循环|体循环|肺毛细血管|膈肌|胸腔内压|胸膜腔负压|呼吸频率|Kussmaul|Cheyne|Biot|过度通气|浅慢|深快|呼吸形式|呼吸节律|发绀|紫绀|叩诊|触觉语颤|语颤"),
+    ("呼吸衰竭与ARDS", r"呼吸衰竭|呼衰|ARDS|呼吸窘迫|肺性脑病|氧疗|机械通气|吸氧|呼吸兴奋剂|气管插管|人工气道|MODS|炎症反应综合征|SIRS|全身炎症"),
+    ("慢支与肺心病", r"慢性支气管炎|慢支|COPD|慢性阻塞性肺|肺气肿|肺源性心脏病|肺心病|桶状胸|慢性咳嗽"),
+    ("支气管哮喘", r"哮喘"),
+    ("肺炎与肺部感染", r"肺炎|肺脓肿|支原体|军团菌|真菌|曲霉|肺孢子菌|病毒感染|细菌性|葡萄球菌|链球菌|革兰|致病物质|病原体|感冒|上呼吸道"),
+    ("肺结核", r"结核|PPD|抗酸|卡介苗|异烟肼|利福平|链霉素|乙胺丁醇|吡嗪酰胺|粟粒|原发综合征|干酪"),
+    ("肺癌与纵隔肿瘤", r"肺癌|小细胞癌|鳞癌|腺癌|类癌|肺尖部|Pancoast|纵隔|肿瘤|转移|癌"),
+    ("胸膜与气胸", r"胸膜|胸腔积液|胸水|气胸|血胸|脓胸|乳糜胸|胸穿|穿刺|抽液|胸膜反应|胸壁软化|连枷胸|肋骨骨折|胸外伤"),
+    ("肺血管病", r"肺栓塞|肺血栓|肺梗死|肺动脉高压|D-二聚体|下肢深静脉|抗凝|华法林|溶栓|肺血管|深静脉血栓"),
+    ("支气管扩张与其它", r"支气管扩张|咯血|结节病|睡眠呼吸|间质性|肺间质|纤维化|支气管镜|尘肺|硅肺|呼吸机|肺活检"),
+    ("循环系统", r"二尖瓣|主动脉瓣|三尖瓣|肺动脉瓣|冠心病|心绞痛|心肌梗|心肌炎|心肌病|心包|高血压|心律失常|房颤|室颤|室速|房室传导阻滞|心力衰竭|心衰|心功能|感染性心内膜炎|心脏瓣膜|动脉粥样硬化|冠状动脉|起搏器|洋地黄|心电图"),
+    ("消化系统", r"食管|胃|十二指肠|消化性溃疡|肝硬化|肝性脑病|肝癌|胰腺|胆囊|胆管|腹水|黄疸|消化道出血|呕血|黑便|腹泻|便秘|炎症性肠病|克罗恩|肠结核|上消化道|胃镜|结肠镜"),
+    ("血液系统", r"贫血|缺铁|巨幼|再生障碍|白血病|淋巴瘤|骨髓瘤|血小板|凝血|紫癜|血友病|DIC|中性粒细胞|溶血|输血|铁蛋白|脾大|造血干细胞|骨髓"),
+    ("内分泌与代谢", r"糖尿病|胰岛素|酮症|甲状腺|甲亢|甲减|库欣|垂体|肾上腺|嗜铬|尿崩|痛风|高尿酸|骨质疏松|肥胖|低血糖|高钙|低钾|低钠|内分泌|血脂|肢端肥大|泌乳素"),
+    ("风湿免疫", r"系统性红斑狼疮|SLE|狼疮|类风湿|关节炎|干燥综合征|硬皮病|强直性脊柱炎|多发性肌炎|皮肌炎|血管炎|大动脉炎|风湿|抗核抗体|ANA|免疫抑制剂"),
+    ("中毒", r"中毒|有机磷|敌敌畏|敌百虫|一氧化碳|氰化物|汞|铅|砷|镉|亚硝酸盐|阿托品|解磷定|洗胃|毒物|COHb|碳氧血红蛋白|高铁血红蛋白|镇静催眠药|酒精"),
+    ("泌尿系统", r"肾小球|肾小管|肾盂|肾实质|肾功能|肾衰竭|肾损伤|肾病|肾炎|肾囊肿|肾结石|肾结核|多囊肾|尿路感染|尿路|尿毒症|膀胱|输尿管|前列腺(?!素)|蛋白尿|血尿|管型尿|透析|IgA肾病|肾静脉|肾动脉|肾性高血压|肾性骨|肾性贫血|肾穿刺|肾活检|肌酐清除率|尿比重|尿沉渣"),
+]
+
+# 按套卷划分的二级菜单（分库）：同一单元的 A1 与 A1.1/A1.2 拆分卷合并为一个分库
+# (分库名, 徽字, 归属 set 列表)，顺序即菜单顺序
+NEIKE_XT_UNITS = [
+    ("呼吸系统", "呼", ["呼吸A1", "呼吸A1.2"]),
+    ("循环系统", "循", ["循环系统"]),
+    ("消化系统", "消", ["消化系统"]),
+    ("泌尿系统", "泌", ["泌尿系统A1", "泌尿系统A1.1"]),
+    ("血液系统", "血", ["血液系统"]),
+    ("内分泌与代谢", "内", ["内分泌"]),
+    ("风湿免疫", "风", ["风湿免疫"]),
+    ("中毒", "毒", ["中毒"]),
+]
+
+# 内科学（学习通）A2：同样按套卷分 8 个分库（每个系统一份 A2 卷）
+NEIKE_XT_A2_UNITS = [
+    ("呼吸系统", "呼", ["呼吸系统A2"]),
+    ("循环系统", "循", ["循环系统A2"]),
+    ("消化系统", "消", ["消化系统A2"]),
+    ("泌尿系统", "泌", ["泌尿系统A2"]),
+    ("血液系统", "血", ["血液系统A2"]),
+    ("内分泌与代谢", "内", ["内分泌A2"]),
+    ("风湿免疫", "风", ["风湿免疫A2"]),
+    ("中毒", "毒", ["中毒A2"]),
+]
+
+BANKS = [
+    {
+        "id": "waike",
+        "name": "中医外科学",
+        "short": "外科",
+        "seal": "外",
+        "desc": "疮疡 · 乳房 · 皮肤病 · 肛肠等九个板块",
+        "qfile": "extract/questions.json",
+        "xdir": "explain",
+        "topics": WAKE_TOPICS,
+        "optional": False,
+    },
+    {
+        "id": "neike_xt",
+        "name": "内科学（学习通）",
+        "short": "内科·学习通",
+        "seal": "通",
+        "desc": "学习通刷题自测 · 17 个板块 · 呼吸/循环/消化/泌尿等",
+        "aiEx": True,
+        "qfile": os.path.join("banks", "neike_xt", "questions.json"),
+        "xdir": os.path.join("banks", "neike_xt", "explain"),
+        "topics": NEIKE_XT_TOPICS,
+        "units": NEIKE_XT_UNITS,
+        "optional": True,
+    },
+    {
+        "id": "neike_xt_a2",
+        "name": "内科学（学习通）A2",
+        "short": "内科·A2",
+        "seal": "A",
+        "desc": "学习通 A2 卷 · 8 个板块 · 呼吸/循环/消化/泌尿等",
+        "aiEx": True,
+        "qfile": os.path.join("banks", "neike_xt_a2", "questions.json"),
+        "xdir": os.path.join("banks", "neike_xt_a2", "explain"),
+        "topics": NEIKE_XT_TOPICS,
+        "units": NEIKE_XT_A2_UNITS,
+        "optional": True,
+    },
+]
+DEFAULT_BANK = "waike"
+
+# ---------------- 构建 ----------------
+banks_out = []
+for b in BANKS:
+    qpath = os.path.join(BASE, b["qfile"])
+    topics_json = [{"name": n, "pattern": p} for n, p in b["topics"]]
+    meta = {
+        "id": b["id"],
+        "name": b["name"],
+        "short": b["short"],
+        "seal": b["seal"],
+        "desc": b["desc"],
+        "aiEx": bool(b.get("aiEx")),
+    }
+    if not os.path.exists(qpath):
+        if not b.get("optional"):
+            raise SystemExit("缺少题库文件: " + qpath)
+        banks_out.append(dict(meta, questions=[], topics=topics_json, ready=False))
+        print("[%s] 未就绪（可选题库，跳过）" % b["id"])
+        continue
+
+    qs = json.load(open(qpath, encoding="utf-8"))
+    exp, exp_errs = load_explain(os.path.join(BASE, b["xdir"]))
+    struct_errs = validate_bank(qs, b["id"]) + exp_errs
+    if struct_errs:
+        raise SystemExit("[%s] 题库校验失败，共 %d 处:\n  " % (b["id"], len(struct_errs)) + "\n  ".join(struct_errs[:20]))
+    if b.get("units"):
+        # 分库校验：每道题的 set 恰好归入一个分库，分库题量之和 = 总题量
+        set2unit, unit_meta = {}, []
+        for u_name, u_seal, u_sets in b["units"]:
+            if not u_sets:
+                raise SystemExit("[%s] 分库「%s」未配置 set" % (b["id"], u_name))
+            for s in u_sets:
+                if s in set2unit:
+                    raise SystemExit("[%s] set「%s」被分到多个分库: %s / %s" % (b["id"], s, set2unit[s], u_name))
+                set2unit[s] = u_name
+        bad = sorted({(q.get("set") or "(空)") for q in qs if q.get("set") not in set2unit})
+        if bad:
+            raise SystemExit("[%s] 以下套卷未归入任何分库: %s" % (b["id"], ", ".join(bad)))
+        for u_name, u_seal, u_sets in b["units"]:
+            cnt = sum(1 for q in qs if q.get("set") in u_sets)
+            if cnt <= 0:
+                raise SystemExit("[%s] 分库「%s」没有题目" % (b["id"], u_name))
+            unit_meta.append({"name": u_name, "seal": u_seal, "sets": list(u_sets), "count": cnt})
+        if sum(u["count"] for u in unit_meta) != len(qs):
+            raise SystemExit("[%s] 分库题量之和 %d != 总题量 %d"
+                             % (b["id"], sum(u["count"] for u in unit_meta), len(qs)))
+        meta["units"] = unit_meta
+        print("[%s] 分库 %s" % (b["id"], " / ".join("%s%d" % (u["name"], u["count"]) for u in unit_meta)))
+    missing = []
+    for q in qs:
+        q["ex"] = esc_html(exp.get(q["no"], ""))
+        # 缺图判定：明确“图/看图/下图/如图”等；注意「心电图示/超声心动图示」是文字描述，不能误判为缺图
+        _fimg = q.get("fimg") == 1 or bool(re.search(
+            r"如图|下图|附图|(?<![动电])图示|下面一组图像|该心电图|图\d+|结合.{0,8}图", q.get("stem", "")))
+        q["fimg"] = 1 if _fimg else 0
+        if not q["ex"]:
+            missing.append(q["no"])
+    banks_out.append(dict(meta, questions=qs, topics=topics_json, ready=True))
+    review = sum(1 for q in qs if ("存疑" in exp.get(q["no"], "") or "按题库答案为" in exp.get(q["no"], "")))
+    print("[%s] %d 题，解析 %d，缺 %d，存疑标记 %d" % (b["id"], len(qs), len(qs) - len(missing), len(missing), review))
+    if missing:
+        if "--allow-missing-explain" not in sys.argv:
+            raise SystemExit("[%s] 缺解析 %d 条（加 --allow-missing-explain 可放行）: %s"
+                             % (b["id"], len(missing), missing[:15]))
+        print("   missing: %d 题（按 --allow-missing-explain 放行，前端回退显示答案）" % len(missing))
+
+# 题库题目拆成独立 JSON：首屏只带元信息（名称、题量、板块），进入某库再取该库数据
+bank_metas = []
+for b in banks_out:
+    qs_b = b.get("questions") or []
+    b2 = {k: v for k, v in b.items() if k != "questions"}
+    b2["count"] = len(qs_b)
+    bank_metas.append(b2)
+
+data = json.dumps(
+    {"banks": bank_metas, "defaultBank": DEFAULT_BANK},
+    ensure_ascii=False,
+    separators=(",", ":"),
+)
+tpl = open(os.path.join(ROOT, "template.html"), encoding="utf-8").read()
+# 前端源码：app/src/*.js 按文件名顺序拼回一段脚本（单文件部署不变）
+src_dir = os.path.join(ROOT, "src")
+src_files = sorted(glob.glob(os.path.join(src_dir, "*.js")))
+if not src_files:
+    raise SystemExit("app/src 下没有前端源码文件")
+app_js = "".join(open(f, encoding="utf-8").read() for f in src_files)
+if "/*__APP_JS__*/" not in tpl:
+    raise SystemExit("template 缺少 /*__APP_JS__*/ 占位")
+tpl = tpl.replace("/*__APP_JS__*/", app_js)
+if "/*__NOTICE__*/" not in tpl:
+    raise SystemExit("前端源码缺少 /*__NOTICE__*/ 公告占位")
+tpl = tpl.replace("/*__NOTICE__*/", json.dumps(NOTICE, ensure_ascii=False, separators=(",", ":")))
+if "/*__NOTICE__*/" in tpl:
+    raise SystemExit("发布物仍含未替换的公告占位")
+_tpl, _n1 = re.subn(r'var VER = "[^"]*"', 'var VER = "%s"' % VERSION, tpl, count=1)
+_tpl, _n2 = re.subn(r'(id="verTxt">)v[^<]*(</span>)', r'\g<1>v%s\g<2>' % VERSION, _tpl, count=1)
+if _n1 != 1 or _n2 != 1:
+    raise SystemExit("template 中找不到版本占位 (VER=%d, verTxt=%d)" % (_n1, _n2))
+tpl = _tpl
+html = tpl.replace("/*__DATA__*/", data)
+
+site_dir = os.path.join(BASE, "site")
+os.makedirs(site_dir, exist_ok=True)
+open(os.path.join(site_dir, "index.html"), "w", encoding="utf-8").write(html)
+
+# GitHub Pages：只发布客户端（不含 admin.html），放在 docs/ 便于用分支部署
+docs_dir = os.path.join(BASE, "docs")
+os.makedirs(docs_dir, exist_ok=True)
+# 演示版：云接口有 Origin 白名单，跨域不可用，注入 DEMO 标记走本地存储
+demo_html = html.replace("</head>", '<script>window.__DEMO__=true;</script>\n</head>', 1)
+open(os.path.join(docs_dir, "index.html"), "w", encoding="utf-8").write(demo_html)
+open(os.path.join(docs_dir, ".nojekyll"), "w", encoding="utf-8").write("")
+
+# 各题库数据文件（懒加载）
+for _d in (site_dir, docs_dir):
+    _bd = os.path.join(_d, "banks")
+    os.makedirs(_bd, exist_ok=True)
+    for _b in banks_out:
+        _p = os.path.join(_bd, _b["id"] + ".json")
+        open(_p, "w", encoding="utf-8").write(
+            json.dumps({"questions": _b.get("questions") or []}, ensure_ascii=False, separators=(",", ":"))
+        )
+
+# PWA 资源（内测 Alpha）
+_ver = re.search(r'var VER = "([^"]+)"', tpl)
+APP_VER = _ver.group(1) if _ver else "1.0"
+pwa_src = os.path.join(ROOT, "pwa")
+PWA_FILES = ["manifest.json", "sw.js", "icon-192.png", "icon-512.png"]
+SC = os.environ.get("ZYwkx_SHARE", "")   # 自建分支：不再默认带平台 sharecode
+for _d in (site_dir, docs_dir):
+    for _fn in PWA_FILES:
+        _src = os.path.join(pwa_src, _fn)
+        if not os.path.exists(_src):
+            continue
+        if _fn.endswith(".json"):
+            _qs = ("?sharecode=" + SC) if SC else ""
+            _txt = open(_src, encoding="utf-8").read().replace("__Q__", _qs)
+            open(os.path.join(_d, _fn), "w", encoding="utf-8").write(_txt)
+        elif _fn.endswith(".js"):
+            _txt = open(_src, encoding="utf-8").read().replace("__VER__", APP_VER)
+            open(os.path.join(_d, _fn), "w", encoding="utf-8").write(_txt)
+        else:
+            shutil.copyfile(_src, os.path.join(_d, _fn))
+
+# 赞助开发者弹窗素材（懒加载：打开弹窗时才请求 sponsor/*.jpg，走 sharecode 查询参数）
+sponsor_src = os.path.join(ROOT, "assets", "sponsor")
+SPONSOR_FILES = ["wechat.jpg", "alipay.jpg", "mascot.jpg"]
+for _fn in SPONSOR_FILES:
+    _src = os.path.join(sponsor_src, _fn)
+    if not os.path.exists(_src):
+        raise SystemExit("缺少赞助弹窗素材: " + _src)
+for _d in (site_dir, docs_dir):
+    _sd = os.path.join(_d, "sponsor")
+    os.makedirs(_sd, exist_ok=True)
+    for _fn in SPONSOR_FILES:
+        shutil.copyfile(os.path.join(sponsor_src, _fn), os.path.join(_sd, _fn))
+
+LINK = os.environ.get("ZYWKX_LINK", "http://127.0.0.1:8080/")
+launcher = """<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>中医外科学 · 抽题练习</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#f4f1ea;color:#241f19;
+font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;text-align:center;padding:24px}
+.card{background:#fff;border:1px solid #e4ded1;border-radius:18px;padding:28px 24px;max-width:360px;box-shadow:0 8px 30px rgba(90,70,40,.07)}
+.seal{width:42px;height:42px;border-radius:9px;background:#b23a2e;color:#fff;display:grid;place-items:center;
+font-family:"Songti SC",serif;font-size:23px;margin:0 auto 14px}
+h1{font-family:"Songti SC",serif;font-size:19px;margin:0 0 8px;font-weight:600}
+p{font-size:13px;color:#5d5548;line-height:1.8;margin:0 0 18px}
+a{display:inline-block;background:#b23a2e;color:#fff;text-decoration:none;padding:10px 22px;border-radius:10px;font-size:14px}
+.note{font-size:11.5px;color:#918878;margin-top:14px;line-height:1.7}
+</style>
+</head>
+<body>
+<div class="card">
+  <div class="seal">外</div>
+  <h1>中医外科学 · 抽题练习</h1>
+  <p>已升级为自建账号密码版，使用管理员发放的账号登录即可同步进度。</p>
+  <a href="__LINK__">打开在线版</a>
+  <div class="note">若页面没有自动跳转，请点击上方按钮；首次打开建议收藏该网址。</div>
+</div>
+<script>
+setTimeout(function(){
+  location.replace("__LINK__");
+}, 400);
+</script>
+</body>
+</html>
+""".replace("__LINK__", LINK)
+
+# ---- admin dashboard（多题库：QIDX 按题库分组，各库 id 可重复不冲突）----
+qidx = {}
+admin_banks = []
+for _b in banks_out:
+    _qs = _b.get("questions") or []
+    qidx[_b["id"]] = {str(q["id"]): [q["no"], q["stem"].replace("【单选题】", "")[:44]] for q in _qs}
+    admin_banks.append({"id": _b["id"], "name": _b["name"], "short": _b["short"], "seal": _b["seal"], "count": len(_qs)})
+adm = open(os.path.join(ROOT, "admin_template.html"), encoding="utf-8").read()
+if "/*__QIDX__*/" not in adm or "/*__BANKS__*/" not in adm:
+    raise SystemExit("admin_template.html 缺少 /*__QIDX__*/ 或 /*__BANKS__*/ 占位")
+adm = adm.replace("/*__QIDX__*/", json.dumps(qidx, ensure_ascii=False, separators=(",", ":")))
+adm = adm.replace("/*__BANKS__*/", json.dumps(admin_banks, ensure_ascii=False, separators=(",", ":")))
+if "/*__QIDX__*/" in adm or "/*__BANKS__*/" in adm:
+    raise SystemExit("admin.html 仍含未替换占位")
+open(os.path.join(site_dir, "admin.html"), "w", encoding="utf-8").write(adm)
+
+out = os.path.join(BASE, "中医外科学-抽题练习.html")
+open(out, "w", encoding="utf-8").write(launcher)
+
+print("banks:", ", ".join("%s=%d" % (b["id"], len(b["questions"])) for b in banks_out))
+# 发布物一致性校验：site/ 与 docs/ 必须都由当前源码生成且带当前版本号
+for _d in (site_dir, docs_dir):
+    _h = open(os.path.join(_d, "index.html"), encoding="utf-8").read()
+    if ('var VER = "%s"' % VERSION) not in _h:
+        raise SystemExit("发布物版本不一致: " + os.path.join(_d, "index.html"))
+    if "/*__DATA__*/" in _h:
+        raise SystemExit("发布物仍含未替换占位: " + _d)
+print("version:", VERSION)
+print("output:", out, round(os.path.getsize(out) / 1024), "KB")

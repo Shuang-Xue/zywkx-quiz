@@ -1,0 +1,22 @@
+# 本地环境与缓存（不打包进 Meoo 构建上下文）
+.git
+.git/**
+.workbuddy
+.workbuddy/**
+.cdp*
+.tmp*
+__pycache__
+*.pyc
+data
+data/**
+offline
+docs
+site
+poster
+deploy
+.env
+.env.*
+*.log
+
+!.meoo-runtime/
+!.meoo-runtime/**

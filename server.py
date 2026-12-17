@@ -1,0 +1,907 @@
+# -*- coding: utf-8 -*-
+"""自建后端（备用分支）：不依赖 WorkBuddy SDK / 云服务。
+
+存储自动选择：
+- Meoo 全栈部署：检测到 SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY 时使用 Supabase REST（PostgreSQL）持久化
+  （service_role key 由平台在服务端容器注入；请先执行 deploy/meoo_schema.sql 建表）
+- 本地开发 / 自己的 VPS：默认 SQLite 文件（--db data/app.db）
+可用 ZYWKX_STORE=sqlite|supabase 强制指定。
+
+功能：账号密码登录、首次改密提示、进度同步（rev 冲突）、管理后台统计、账号批量导入与零散新增。
+"""
+import argparse
+import base64
+import hashlib
+import hmac
+import json
+import os
+import re
+import secrets
+import sqlite3
+import sys
+import time
+import traceback
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timedelta, timezone
+from http.cookies import SimpleCookie
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlparse
+
+BASE = os.path.dirname(os.path.abspath(__file__))
+TZ = timezone(timedelta(hours=8))
+COOKIE_USER = "zywkx_sid"
+COOKIE_ADMIN = "zywkx_admin_sid"
+SESSION_SECONDS = 30 * 24 * 3600
+PBKDF2_ROUNDS = 200000
+MAX_BODY = 2 * 1024 * 1024
+
+
+class ApiError(Exception):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+        self.message = message
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+
+
+def parse_iso(s):
+    if not s:
+        return None
+    try:
+        return datetime.fromisoformat(str(s).replace("Z", "+00:00"))
+    except Exception:
+        return None
+
+
+# ---------------- 密码 / 校验 ----------------
+def b64e(b):
+    return base64.b64encode(b).decode("ascii")
+
+
+def b64d(s):
+    return base64.b64decode(s.encode("ascii"))
+
+
+def hash_password(pw):
+    salt = secrets.token_bytes(16)
+    dk = hashlib.pbkdf2_hmac("sha256", str(pw).encode("utf-8"), salt, PBKDF2_ROUNDS)
+    return "pbkdf2_sha256$%d$%s$%s" % (PBKDF2_ROUNDS, b64e(salt), b64e(dk))
+
+
+def verify_password(pw, stored):
+    try:
+        algo, rounds, salt_b64, hash_b64 = str(stored).split("$", 3)
+        if algo != "pbkdf2_sha256":
+            return False
+        got = hashlib.pbkdf2_hmac("sha256", str(pw).encode("utf-8"), b64d(salt_b64), int(rounds))
+        return hmac.compare_digest(got, b64d(hash_b64))
+    except Exception:
+        return False
+
+
+def token_hash(token):
+    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+USERNAME_RE = re.compile(r"^[^\s,，\t\r\n]{2,32}$")
+
+
+def clean_username(v):
+    u = str(v if v is not None else "").strip()
+    return u if USERNAME_RE.match(u) else ""
+
+
+def clean_password(v):
+    p = str(v if v is not None else "")
+    return p if 6 <= len(p) <= 128 else ""
+
+
+def clean_display_name(v):
+    return str(v if v is not None else "").strip()[:20]
+
+
+def user_public(row):
+    return {
+        "id": row["username"],
+        "username": row["username"],
+        "name": row.get("display_name") or row["username"],
+        "displayName": row.get("display_name") or "",
+        "mustChangePassword": bool(int(row.get("must_change_password") or 0)),
+    }
+
+
+# ---------------- 存储后端：SQLite ----------------
+SQLITE_SCHEMA = """
+CREATE TABLE IF NOT EXISTS admins(
+  username TEXT PRIMARY KEY,
+  password_hash TEXT NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS users(
+  username TEXT PRIMARY KEY,
+  display_name TEXT NOT NULL DEFAULT '',
+  password_hash TEXT NOT NULL,
+  must_change_password INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL,
+  last_login_at TEXT
+);
+CREATE TABLE IF NOT EXISTS sessions(
+  token_hash TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  username TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS quiz_state(
+  owner_id TEXT PRIMARY KEY,
+  owner_name TEXT,
+  state TEXT NOT NULL,
+  rev INTEGER NOT NULL DEFAULT 0,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(kind, username);
+"""
+
+
+class SQLiteStore:
+    name = "sqlite"
+
+    def __init__(self, path):
+        self.path = path
+        os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+
+    def _conn(self):
+        conn = sqlite3.connect(self.path, timeout=30, check_same_thread=False)
+        conn.row_factory = sqlite3.Row
+        return conn
+
+    def _one(self, sql, args=()):
+        conn = self._conn()
+        try:
+            r = conn.execute(sql, args).fetchone()
+            return dict(r) if r else None
+        finally:
+            conn.close()
+
+    def _all(self, sql, args=()):
+        conn = self._conn()
+        try:
+            return [dict(r) for r in conn.execute(sql, args).fetchall()]
+        finally:
+            conn.close()
+
+    def _run(self, sql, args=()):
+        conn = self._conn()
+        try:
+            conn.execute(sql, args)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def init(self):
+        conn = self._conn()
+        try:
+            conn.execute("PRAGMA journal_mode=WAL")
+            conn.executescript(SQLITE_SCHEMA)
+            conn.commit()
+        finally:
+            conn.close()
+
+    def find_admin(self, username):
+        return self._one("SELECT * FROM admins WHERE username=?", (username,))
+
+    def count_admins(self):
+        r = self._one("SELECT COUNT(*) AS n FROM admins")
+        return int(r["n"]) if r else 0
+
+    def create_admin(self, username, password_hash, created_at):
+        self._run("INSERT INTO admins(username, password_hash, created_at) VALUES (?,?,?)",
+                  (username, password_hash, created_at))
+
+    def update_admin_password(self, username, password_hash):
+        self._run("UPDATE admins SET password_hash=? WHERE username=?", (password_hash, username))
+
+    def find_user(self, username):
+        return self._one("SELECT * FROM users WHERE username=?", (username,))
+
+    def list_users(self):
+        return self._all("SELECT * FROM users ORDER BY created_at DESC, username ASC")
+
+    def create_user(self, username, display_name, password_hash, created_at):
+        self._run("INSERT INTO users(username, display_name, password_hash, must_change_password, created_at) VALUES (?,?,?,1,?)",
+                  (username, display_name, password_hash, created_at))
+
+    def update_user_login(self, username, ts):
+        self._run("UPDATE users SET last_login_at=? WHERE username=?", (ts, username))
+
+    def update_user_password(self, username, password_hash):
+        self._run("UPDATE users SET password_hash=?, must_change_password=0 WHERE username=?",
+                  (password_hash, username))
+
+    def create_session(self, kind, username, thash, expires_at, created_at):
+        self._run("INSERT INTO sessions(token_hash, kind, username, expires_at, created_at) VALUES (?,?,?,?,?)",
+                  (thash, kind, username, expires_at, created_at))
+
+    def get_session(self, kind, thash):
+        return self._one("SELECT * FROM sessions WHERE token_hash=? AND kind=?", (thash, kind))
+
+    def delete_session(self, thash):
+        self._run("DELETE FROM sessions WHERE token_hash=?", (thash,))
+
+    def delete_expired_sessions(self, now_ts):
+        self._run("DELETE FROM sessions WHERE expires_at <= ?", (int(now_ts),))
+
+    def delete_user_other_sessions(self, username, keep_hash):
+        self._run("DELETE FROM sessions WHERE kind='user' AND username=? AND token_hash<>?", (username, keep_hash))
+
+    def get_state(self, owner_id):
+        return self._one("SELECT * FROM quiz_state WHERE owner_id=?", (owner_id,))
+
+    def list_states(self):
+        return self._all("SELECT * FROM quiz_state")
+
+    def insert_state(self, owner_id, owner_name, state_text, rev, updated_at):
+        self._run("INSERT INTO quiz_state(owner_id, owner_name, state, rev, updated_at) VALUES (?,?,?,?,?)",
+                  (owner_id, owner_name, state_text, rev, updated_at))
+
+    def update_state(self, owner_id, owner_name, state_text, rev, updated_at):
+        self._run("UPDATE quiz_state SET owner_name=?, state=?, rev=?, updated_at=? WHERE owner_id=?",
+                  (owner_name, state_text, rev, updated_at, owner_id))
+
+
+# ---------------- 存储后端：Supabase（Meoo 云 PostgreSQL） ----------------
+class SupabaseStore:
+    """通过 Supabase REST（PostgREST）用 service_role key 读写；纯标准库，无需 psycopg。"""
+    name = "supabase"
+
+    def __init__(self, url, service_key):
+        self.base = str(url).rstrip("/") + "/rest/v1"
+        self.key = service_key
+
+    def _req(self, method, table, params=None, body=None, prefer=None):
+        url = self.base + "/" + table
+        if params:
+            url += "?" + urllib.parse.urlencode(params, doseq=True)
+        headers = {
+            "apikey": self.key,
+            "Authorization": "Bearer " + self.key,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+        if prefer:
+            headers["Prefer"] = prefer
+        data = json.dumps(body, ensure_ascii=False, separators=(",", ":")).encode("utf-8") if body is not None else None
+        req = urllib.request.Request(url, data=data, headers=headers, method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=20) as res:
+                raw = res.read().decode("utf-8", "replace")
+                if not raw.strip():
+                    return None
+                try:
+                    return json.loads(raw)
+                except Exception:
+                    return raw
+        except urllib.error.HTTPError as e:
+            detail = ""
+            try:
+                detail = e.read().decode("utf-8", "replace")[:300]
+            except Exception:
+                pass
+            raise RuntimeError("Supabase %s %s 失败：HTTP %d %s" % (method, table, e.code, detail))
+        except Exception as e:
+            raise RuntimeError("Supabase %s %s 网络错误：%s" % (method, table, e))
+
+    def _select(self, table, params=None):
+        p = {"select": "*"}
+        if params:
+            p.update(params)
+        res = self._req("GET", table, params=p)
+        return res if isinstance(res, list) else []
+
+    def _insert(self, table, row):
+        self._req("POST", table, body=[row], prefer="return=minimal")
+
+    def _patch(self, table, params, patch):
+        self._req("PATCH", table, params=params, body=patch, prefer="return=minimal")
+
+    def _delete(self, table, params):
+        self._req("DELETE", table, params=params, prefer="return=minimal")
+
+    def init(self):
+        try:
+            self._select("admins", {"select": "username", "limit": "1"})
+        except Exception as e:
+            raise RuntimeError("Supabase 数据表不可用（请先执行 deploy/meoo_schema.sql 建表）：%s" % e)
+
+    def find_admin(self, username):
+        rows = self._select("admins", {"username": "eq." + username, "limit": "1"})
+        return rows[0] if rows else None
+
+    def count_admins(self):
+        return len(self._select("admins", {"select": "username", "limit": "1"}))
+
+    def create_admin(self, username, password_hash, created_at):
+        self._insert("admins", {"username": username, "password_hash": password_hash, "created_at": created_at})
+
+    def update_admin_password(self, username, password_hash):
+        self._patch("admins", {"username": "eq." + username}, {"password_hash": password_hash})
+
+    def find_user(self, username):
+        rows = self._select("users", {"username": "eq." + username, "limit": "1"})
+        return rows[0] if rows else None
+
+    def list_users(self):
+        rows = self._select("users")
+        rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("username") or "")), reverse=True)
+        return rows
+
+    def create_user(self, username, display_name, password_hash, created_at):
+        self._insert("users", {"username": username, "display_name": display_name, "password_hash": password_hash,
+                               "must_change_password": 1, "created_at": created_at, "last_login_at": None})
+
+    def update_user_login(self, username, ts):
+        self._patch("users", {"username": "eq." + username}, {"last_login_at": ts})
+
+    def update_user_password(self, username, password_hash):
+        self._patch("users", {"username": "eq." + username},
+                    {"password_hash": password_hash, "must_change_password": 0})
+
+    def create_session(self, kind, username, thash, expires_at, created_at):
+        self._insert("sessions", {"token_hash": thash, "kind": kind, "username": username,
+                                  "expires_at": int(expires_at), "created_at": created_at})
+
+    def get_session(self, kind, thash):
+        rows = self._select("sessions", {"token_hash": "eq." + thash, "kind": "eq." + kind, "limit": "1"})
+        return rows[0] if rows else None
+
+    def delete_session(self, thash):
+        self._delete("sessions", {"token_hash": "eq." + thash})
+
+    def delete_expired_sessions(self, now_ts):
+        self._delete("sessions", {"expires_at": "lte.%d" % int(now_ts)})
+
+    def delete_user_other_sessions(self, username, keep_hash):
+        self._delete("sessions", {"kind": "eq.user", "username": "eq." + username, "token_hash": "neq." + keep_hash})
+
+    def get_state(self, owner_id):
+        rows = self._select("quiz_state", {"owner_id": "eq." + owner_id, "limit": "1"})
+        return rows[0] if rows else None
+
+    def list_states(self):
+        return self._select("quiz_state")
+
+    def insert_state(self, owner_id, owner_name, state_text, rev, updated_at):
+        self._insert("quiz_state", {"owner_id": owner_id, "owner_name": owner_name, "state": state_text,
+                                    "rev": int(rev), "updated_at": updated_at})
+
+    def update_state(self, owner_id, owner_name, state_text, rev, updated_at):
+        self._patch("quiz_state", {"owner_id": "eq." + owner_id},
+                    {"owner_name": owner_name, "state": state_text, "rev": int(rev), "updated_at": updated_at})
+
+
+def make_store(args):
+    mode = (os.environ.get("ZYWKX_STORE") or "").strip().lower()
+    s_url = (os.environ.get("SUPABASE_URL") or "").strip()
+    s_key = (os.environ.get("SUPABASE_SERVICE_ROLE_KEY") or "").strip()
+    if mode == "supabase" or (mode != "sqlite" and s_url and s_key):
+        if not s_url or not s_key:
+            raise SystemExit("使用 Supabase 需要同时提供 SUPABASE_URL 与 SUPABASE_SERVICE_ROLE_KEY")
+        return SupabaseStore(s_url, s_key)
+    return SQLiteStore(os.path.abspath(args.db))
+
+
+# ---------------- 统计 ----------------
+def _num(v):
+    try:
+        return float(v or 0)
+    except Exception:
+        return 0
+
+
+def bank_totals_from_state(state):
+    out = {}
+    wrongs = []
+    if not isinstance(state, dict):
+        return out, wrongs
+    banks = state.get("banks")
+    if not isinstance(banks, dict) or not banks:
+        banks = {"waike": state}
+    for key, bs in banks.items():
+        if not isinstance(bs, dict):
+            continue
+        bank = str(key).split("@", 1)[0]
+        if not bank:
+            continue
+        totals = bs.get("totals") if isinstance(bs.get("totals"), dict) else {}
+        stats = bs.get("stats") if isinstance(bs.get("stats"), dict) else {}
+        used = bs.get("used") if isinstance(bs.get("used"), list) else []
+        mistakes = bs.get("mistakes") if isinstance(bs.get("mistakes"), dict) else {}
+
+        def pn(obj, k, fallback):
+            v = obj.get(k)
+            return int(_num(v)) if v not in (None, "") else int(fallback)
+
+        b = out.setdefault(bank, {"practiced": 0, "answered": 0, "correct": 0, "passed": 0, "wrong": 0})
+        b["practiced"] += pn(totals, "practiced", len(used))
+        b["answered"] += pn(totals, "answered", _num(stats.get("answered")))
+        b["correct"] += pn(totals, "correct", _num(stats.get("correct")))
+        b["passed"] += pn(totals, "passed", _num(stats.get("passed")))
+        b["wrong"] += len(mistakes)
+        for qid in mistakes.keys():
+            try:
+                wrongs.append((bank, int(qid)))
+            except Exception:
+                pass
+    return out, wrongs
+
+
+def compute_admin_stats(users_rows, state_rows):
+    display_map = {r["username"]: (r.get("display_name") or r["username"]) for r in users_rows}
+    users, top_wrong, bank_stats, daily_map = [], {}, {}, {}
+    now = datetime.now(timezone.utc)
+    today = datetime.now(TZ).date()
+    active7 = active_today = 0
+    for r in state_rows:
+        try:
+            state = json.loads(r.get("state") or "{}")
+        except Exception:
+            state = {}
+        bt, wrongs = bank_totals_from_state(state)
+        practiced = sum(v["practiced"] for v in bt.values())
+        answered = sum(v["answered"] for v in bt.values())
+        correct = sum(v["correct"] for v in bt.values())
+        passed = sum(v["passed"] for v in bt.values())
+        wrong = sum(v["wrong"] for v in bt.values())
+        username = r["owner_id"]
+        display = display_map.get(username) or ""
+        sn = state.get("nickname").strip() if isinstance(state, dict) and isinstance(state.get("nickname"), str) else ""
+        name = display or sn or r.get("owner_name") or username
+        for bank, v in bt.items():
+            b = bank_stats.setdefault(bank, {"bank": bank, "users": 0, "practiced": 0, "answered": 0,
+                                             "correct": 0, "passed": 0, "wrong": 0})
+            b["users"] += 1
+            for k in ("practiced", "answered", "correct", "passed", "wrong"):
+                b[k] += v[k]
+        for bank, qid in wrongs:
+            top_wrong.setdefault((bank, qid), set()).add(username)
+        users.append({"name": name, "uid": username, "practiced": practiced, "answered": answered,
+                      "correct": correct, "passed": passed, "wrong_cnt": wrong,
+                      "updated_at": r.get("updated_at"),
+                      "by_bank": {bk: {"p": v["practiced"], "a": v["answered"], "c": v["correct"], "w": v["wrong"]}
+                                  for bk, v in bt.items()}})
+        dt = parse_iso(r.get("updated_at"))
+        if dt:
+            if dt.tzinfo is None:
+                dt = dt.replace(tzinfo=timezone.utc)
+            if (now - dt).total_seconds() <= 7 * 86400:
+                active7 += 1
+            ld = dt.astimezone(TZ).date()
+            if ld == today:
+                active_today += 1
+            if 0 <= (today - ld).days < 30:
+                daily_map[ld.isoformat()] = daily_map.get(ld.isoformat(), 0) + 1
+    users.sort(key=lambda u: (-u["practiced"], u["uid"]))
+    top_list = sorted(({"bank": k[0], "qid": k[1], "n": len(v)} for k, v in top_wrong.items()),
+                      key=lambda x: (-x["n"], x["bank"], x["qid"]))[:12]
+    bs_list = sorted(bank_stats.values(), key=lambda b: (-b["practiced"], b["bank"]))
+    return {
+        "generatedAt": now_iso(),
+        "kpi": {"users": len(state_rows), "practiced": sum(u["practiced"] for u in users),
+                "answered": sum(u["answered"] for u in users), "correct": sum(u["correct"] for u in users),
+                "passed": sum(u["passed"] for u in users), "wrong": sum(u["wrong_cnt"] for u in users),
+                "active7": active7, "active_today": active_today},
+        "daily": [{"d": d, "n": n} for d, n in sorted(daily_map.items())],
+        "topWrong": top_list,
+        "bankStats": bs_list,
+        "users": users[:200],
+    }
+
+
+def list_admin_users(users_rows, state_rows):
+    state_map = {r["owner_id"]: r for r in state_rows}
+    out = []
+    for r in users_rows:
+        q = state_map.get(r["username"])
+        practiced = answered = 0
+        if q and q.get("state"):
+            try:
+                bt, _ = bank_totals_from_state(json.loads(q["state"]))
+                practiced = sum(v["practiced"] for v in bt.values())
+                answered = sum(v["answered"] for v in bt.values())
+            except Exception:
+                pass
+        out.append({"username": r["username"], "name": r.get("display_name") or "",
+                    "mustChangePassword": bool(int(r.get("must_change_password") or 0)),
+                    "created_at": r.get("created_at"), "last_login_at": r.get("last_login_at"),
+                    "has_state": bool(q and q.get("state")), "practiced": practiced, "answered": answered,
+                    "updated_at": q.get("updated_at") if q else None})
+    out.sort(key=lambda x: (str(x.get("created_at") or ""), x["username"]), reverse=True)
+    return out
+
+
+# ---------------- HTTP ----------------
+class AppHandler(SimpleHTTPRequestHandler):
+    server_version = "zywkx-selfhost/1.1"
+
+    def __init__(self, request, client_address, server):
+        super().__init__(request, client_address, server, directory=server.site_dir)
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
+
+    def cookie_token(self, name):
+        try:
+            c = SimpleCookie()
+            c.load(self.headers.get("Cookie") or "")
+            return c[name].value if name in c else ""
+        except Exception:
+            return ""
+
+    def set_cookie(self, name, value, max_age):
+        parts = [name + "=" + value, "Path=/", "HttpOnly", "SameSite=Lax", "Max-Age=%d" % max_age]
+        if getattr(self.server, "cookie_secure", False):
+            parts.append("Secure")
+        self._extra_cookies = getattr(self, "_extra_cookies", [])
+        self._extra_cookies.append("; ".join(parts))
+
+    def clear_cookie(self, name):
+        self.set_cookie(name, "", 0)
+
+    def send_json(self, obj, status=200):
+        body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        for c in getattr(self, "_extra_cookies", []):
+            self.send_header("Set-Cookie", c)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def read_json(self):
+        try:
+            n = int(self.headers.get("Content-Length") or 0)
+        except Exception:
+            n = 0
+        if n <= 0:
+            return {}
+        if n > MAX_BODY:
+            raise ApiError(413, "请求内容过大")
+        try:
+            obj = json.loads(self.rfile.read(n).decode("utf-8"))
+        except Exception:
+            raise ApiError(400, "请求格式不正确")
+        if not isinstance(obj, dict):
+            raise ApiError(400, "请求格式不正确")
+        return obj
+
+    @property
+    def store(self):
+        return self.server.store
+
+    def create_session(self, kind, username):
+        token = secrets.token_urlsafe(32)
+        self.store.create_session(kind, username, token_hash(token), int(time.time()) + SESSION_SECONDS, now_iso())
+        return token
+
+    def session_username(self, kind, cookie_name):
+        s = self.store.get_session(kind, token_hash(self.cookie_token(cookie_name)))
+        if not s or int(s.get("expires_at") or 0) <= int(time.time()):
+            return None
+        return s["username"]
+
+    def require_user(self):
+        u = self.session_username("user", COOKIE_USER)
+        if not u:
+            raise ApiError(401, "请先登录")
+        row = self.store.find_user(u)
+        if not row:
+            raise ApiError(401, "账号不存在")
+        return row
+
+    def require_admin(self):
+        a = self.session_username("admin", COOKIE_ADMIN)
+        if not a:
+            raise ApiError(401, "管理员未登录")
+        row = self.store.find_admin(a)
+        if not row:
+            raise ApiError(401, "管理员不存在")
+        return row
+
+    def _serve_static(self, method):
+        path = urlparse(self.path).path
+        if path == "/admin":
+            self.send_response(302)
+            self.send_header("Location", "/admin.html")
+            self.end_headers()
+            return
+        if method == "GET":
+            try:
+                return super().do_GET()
+            except Exception:
+                self.send_error(500)
+        elif method == "HEAD":
+            try:
+                return super().do_HEAD()
+            except Exception:
+                self.send_error(500)
+        else:
+            self.send_error(405)
+
+    def do_GET(self):
+        p = urlparse(self.path).path
+        self.handle_api("GET", p) if p.startswith("/api/") else self._serve_static("GET")
+
+    def do_HEAD(self):
+        p = urlparse(self.path).path
+        self.send_error(405) if p.startswith("/api/") else self._serve_static("HEAD")
+
+    def do_POST(self):
+        p = urlparse(self.path).path
+        self.handle_api("POST", p) if p.startswith("/api/") else self.send_error(404)
+
+    def do_PUT(self):
+        p = urlparse(self.path).path
+        self.handle_api("PUT", p) if p.startswith("/api/") else self.send_error(404)
+
+    def do_DELETE(self):
+        p = urlparse(self.path).path
+        self.handle_api("DELETE", p) if p.startswith("/api/") else self.send_error(404)
+
+    def handle_api(self, method, path):
+        self._extra_cookies = []
+        try:
+            result = self.route(method, path)
+            if result is not None:
+                self.send_json(result)
+        except ApiError as e:
+            self.send_json({"ok": False, "error": e.message, "message": e.message}, e.status)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except Exception:
+            traceback.print_exc()
+            self.send_json({"ok": False, "error": "服务器内部错误", "message": "服务器内部错误"}, 500)
+
+    def route(self, method, path):
+        store = self.store
+        if method == "GET" and path == "/api/health":
+            return {"ok": True, "time": now_iso(), "store": store.name}
+
+        # ---- 用户认证 ----
+        if method == "POST" and path == "/api/auth/login":
+            body = self.read_json()
+            username = clean_username(body.get("username"))
+            password = str(body.get("password") or "")
+            if not username or not password:
+                raise ApiError(400, "请输入账号和密码")
+            row = store.find_user(username)
+            if not row or not verify_password(password, row.get("password_hash") or ""):
+                raise ApiError(401, "账号或密码不正确")
+            store.update_user_login(username, now_iso())
+            store.delete_expired_sessions(int(time.time()))
+            token = self.create_session("user", username)
+            self.set_cookie(COOKIE_USER, token, SESSION_SECONDS)
+            return {"ok": True, "user": user_public(row)}
+
+        if method == "GET" and path == "/api/auth/me":
+            return {"ok": True, "user": user_public(self.require_user())}
+
+        if method == "POST" and path == "/api/auth/logout":
+            tok = self.cookie_token(COOKIE_USER)
+            if tok:
+                store.delete_session(token_hash(tok))
+            self.clear_cookie(COOKIE_USER)
+            return {"ok": True}
+
+        if method == "POST" and path == "/api/auth/change-password":
+            row = self.require_user()
+            body = self.read_json()
+            oldp = str(body.get("oldPassword") or "")
+            newp = clean_password(body.get("newPassword"))
+            if not newp:
+                raise ApiError(400, "新密码至少 6 位")
+            if not verify_password(oldp, row.get("password_hash") or ""):
+                raise ApiError(400, "当前密码不正确")
+            if oldp == newp:
+                raise ApiError(400, "新密码不能与当前密码相同")
+            store.update_user_password(row["username"], hash_password(newp))
+            store.delete_user_other_sessions(row["username"], token_hash(self.cookie_token(COOKIE_USER)))
+            return {"ok": True, "user": user_public(store.find_user(row["username"]))}
+
+        # ---- 进度同步 ----
+        if method == "GET" and path == "/api/state":
+            row = self.require_user()
+            q = store.get_state(row["username"])
+            if not q:
+                return {"ok": True, "state": None, "rev": 0, "updated_at": None}
+            try:
+                state = json.loads(q.get("state") or "null")
+            except Exception:
+                state = None
+            return {"ok": True, "state": state, "rev": int(q.get("rev") or 0), "updated_at": q.get("updated_at")}
+
+        if method == "PUT" and path == "/api/state":
+            row = self.require_user()
+            body = self.read_json()
+            state = body.get("state")
+            if not isinstance(state, dict):
+                raise ApiError(400, "进度数据格式不正确")
+            try:
+                incoming_rev = max(0, int(state.get("rev") or 0))
+            except Exception:
+                incoming_rev = 0
+            owner_name = str(body.get("owner_name") or "")[:40]
+            cur = store.get_state(row["username"])
+            if cur and incoming_rev <= int(cur.get("rev") or 0):
+                try:
+                    cur_state = json.loads(cur.get("state") or "null")
+                except Exception:
+                    cur_state = None
+                self.send_json({"ok": False, "error": "conflict", "message": "云端有更新",
+                                "state": cur_state, "rev": int(cur.get("rev") or 0)}, 409)
+                return None
+            state["rev"] = incoming_rev
+            text = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
+            ts = now_iso()
+            if cur:
+                store.update_state(row["username"], owner_name, text, incoming_rev, ts)
+            else:
+                store.insert_state(row["username"], owner_name, text, incoming_rev, ts)
+            return {"ok": True, "rev": incoming_rev, "updated_at": ts}
+
+        # ---- 管理员认证 ----
+        if method == "POST" and path == "/api/admin/login":
+            body = self.read_json()
+            username = str(body.get("username") or "").strip()
+            password = str(body.get("password") or "")
+            if not username or not password:
+                raise ApiError(400, "请输入账号和密码")
+            row = store.find_admin(username)
+            if not row or not verify_password(password, row.get("password_hash") or ""):
+                raise ApiError(401, "管理员账号或密码不正确")
+            store.delete_expired_sessions(int(time.time()))
+            token = self.create_session("admin", username)
+            self.set_cookie(COOKIE_ADMIN, token, SESSION_SECONDS)
+            return {"ok": True, "admin": {"username": row["username"]}}
+
+        if method == "GET" and path == "/api/admin/me":
+            return {"ok": True, "admin": {"username": self.require_admin()["username"]}}
+
+        if method == "POST" and path == "/api/admin/logout":
+            tok = self.cookie_token(COOKIE_ADMIN)
+            if tok:
+                store.delete_session(token_hash(tok))
+            self.clear_cookie(COOKIE_ADMIN)
+            return {"ok": True}
+
+        if method == "POST" and path == "/api/admin/change-password":
+            row = self.require_admin()
+            body = self.read_json()
+            oldp = str(body.get("oldPassword") or "")
+            newp = clean_password(body.get("newPassword"))
+            if not newp or len(newp) < 8:
+                raise ApiError(400, "新密码至少 8 位")
+            if not verify_password(oldp, row.get("password_hash") or ""):
+                raise ApiError(400, "当前密码不正确")
+            store.update_admin_password(row["username"], hash_password(newp))
+            return {"ok": True}
+
+        # ---- 管理员：统计与账号管理 ----
+        if method == "GET" and path == "/api/admin/stats":
+            self.require_admin()
+            return compute_admin_stats(store.list_users(), store.list_states())
+
+        if method == "GET" and path == "/api/admin/users":
+            self.require_admin()
+            return {"ok": True, "users": list_admin_users(store.list_users(), store.list_states())}
+
+        if method == "POST" and path == "/api/admin/users":
+            self.require_admin()
+            body = self.read_json()
+            username = clean_username(body.get("username"))
+            password = clean_password(body.get("password"))
+            display = clean_display_name(body.get("displayName") or body.get("name") or "")
+            if not username:
+                raise ApiError(400, "账号需为 2–32 个字符，且不能包含空格或逗号")
+            if not password:
+                raise ApiError(400, "初始密码至少 6 位")
+            if store.find_user(username):
+                raise ApiError(409, "账号已存在")
+            store.create_user(username, display, hash_password(password), now_iso())
+            return {"ok": True, "user": {"username": username, "name": display or username, "mustChangePassword": True}}
+
+        if method == "POST" and path == "/api/admin/users/import":
+            self.require_admin()
+            body = self.read_json()
+            items = []
+            if isinstance(body.get("users"), list):
+                for it in body["users"]:
+                    if isinstance(it, dict):
+                        items.append((it.get("username"), it.get("password"), it.get("displayName") or it.get("name") or ""))
+            else:
+                text = str(body.get("text") or "")
+                if len(text) > 200000:
+                    raise ApiError(400, "导入内容过大")
+                for raw in text.splitlines():
+                    line = raw.strip()
+                    if not line or line.startswith("#"):
+                        continue
+                    parts = re.split(r"[,，\t]+", line)
+                    if len(parts) < 2:
+                        parts = line.split()
+                    if len(parts) < 2:
+                        items.append((line, "", ""))
+                        continue
+                    if parts[0].strip() in ("账号", "用户名", "username") and parts[1].strip() in ("密码", "初始密码", "password", "pass"):
+                        continue
+                    items.append((parts[0], parts[1], parts[2] if len(parts) > 2 else ""))
+            if len(items) > 5000:
+                raise ApiError(400, "单次最多导入 5000 个账号")
+            added, skipped, invalid, seen = [], [], [], set()
+            existing = {u["username"] for u in store.list_users()}
+            for raw_u, raw_p, raw_n in items:
+                username = clean_username(raw_u)
+                password = clean_password(str(raw_p or "").strip())
+                display = clean_display_name(raw_n)
+                if not username:
+                    invalid.append({"line": str(raw_u or "")[:30], "text": str(raw_u or "")[:60], "reason": "账号格式不正确"})
+                    continue
+                if not password:
+                    invalid.append({"line": username, "text": username, "reason": "初始密码至少 6 位"})
+                    continue
+                if username in seen:
+                    skipped.append({"username": username, "reason": "本次导入中重复"})
+                    continue
+                seen.add(username)
+                if username in existing:
+                    skipped.append({"username": username, "reason": "账号已存在"})
+                    continue
+                store.create_user(username, display, hash_password(password), now_iso())
+                added.append({"username": username, "name": display or username})
+            return {"ok": True, "added": added, "skipped": skipped, "invalid": invalid,
+                    "summary": {"added": len(added), "skipped": len(skipped), "invalid": len(invalid)}}
+
+        raise ApiError(404, "接口不存在")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="中医外科学抽题练习 · 自建后端（账号密码版）")
+    ap.add_argument("--host", default=os.environ.get("HOST", "127.0.0.1"))
+    ap.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8080")))
+    ap.add_argument("--db", default=os.environ.get("ZYWKX_DB", os.path.join(BASE, "data", "app.db")))
+    ap.add_argument("--site", default=os.environ.get("ZYWKX_SITE", os.path.join(BASE, "site")))
+    args = ap.parse_args()
+    site_dir = os.path.abspath(args.site)
+    if not os.path.exists(os.path.join(site_dir, "index.html")):
+        raise SystemExit("找不到站点文件：%s（请先运行 python app/build.py）" % os.path.join(site_dir, "index.html"))
+    try:
+        store = make_store(args)
+        store.init()
+    except Exception as e:
+        raise SystemExit("存储初始化失败：%s" % e)
+    if store.count_admins() == 0:
+        au = (os.environ.get("ZYWKX_ADMIN_USER") or "admin").strip()
+        apw = os.environ.get("ZYWKX_ADMIN_PASS") or "admin123"
+        store.create_admin(au, hash_password(apw), now_iso())
+        print("已初始化管理员账号：%s / %s（请登录后台后立即修改密码）" % (au, apw), file=sys.stderr)
+    server = ThreadingHTTPServer((args.host, args.port), AppHandler)
+    server.store = store
+    server.site_dir = site_dir
+    server.cookie_secure = os.environ.get("ZYWKX_COOKIE_SECURE") == "1"
+    detail = store.path if isinstance(store, SQLiteStore) else "Supabase PostgreSQL (REST)"
+    print("自建服务已启动：http://%s:%d/  （存储：%s：%s）" % (args.host, args.port, store.name, detail), file=sys.stderr)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+
+
+if __name__ == "__main__":
+    main()

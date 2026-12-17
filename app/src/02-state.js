@@ -1,0 +1,279 @@
+/* ---------- utils ---------- */
+function esc(s){
+  return String(s).replace(/[&<>"]/g, function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];
+  });
+}
+function shuffle(a){
+  a = a.slice();
+  for(var i=a.length-1;i>0;i--){ var j=Math.floor(Math.random()*(i+1)); var t=a[i]; a[i]=a[j]; a[j]=t; }
+  return a;
+}
+var toastTimer = null;
+function toast(msg){
+  var el = document.getElementById("toast");
+  el.textContent = msg; el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ el.classList.remove("show"); }, 1700);
+}
+
+/* ---------- state ---------- */
+// 每个题库各自一份的字段（切换题库时整体替换）
+var BANK_FIELDS = ["queue","used","cur","picked","revealed","passed","stats","totals","daily","qstats",
+                   "mistakes","marks","examHistory","review","tab","combo","bestCombo","updatedAt"];
+
+function freshBankState(){
+  return {
+    queue: shuffle(QS.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; })),
+    used: [], cur: null, picked: null, revealed: false, passed: false,
+    stats: {answered: 0, correct: 0, passed: 0},
+    totals: {practiced: 0, answered: 0, correct: 0, passed: 0},
+    combo: 0, bestCombo: 0,
+    daily: {}, qstats: {}, mistakes: {}, marks: {}, examHistory: [], review: null,
+    tab: "banks", updatedAt: 0
+  };
+}
+function freshState(){
+  var id = DATA.defaultBank || (DATA.banks[0] && DATA.banks[0].id) || "";
+  bindBankData(id);
+  var bs = freshBankState();
+  var out = { v: 2, rev: 0, activeBank: id, nickname: "", settings: normalizeSettings({}), ai: freshAiState(), banks: {} };
+  out.banks[id] = bs;
+  BANK_FIELDS.forEach(function(k){ out[k] = bs[k]; });
+  return out;
+}
+function snapshotBank(){
+  var o = {};
+  BANK_FIELDS.forEach(function(k){ o[k] = st[k]; });
+  return o;
+}
+function serializeState(){
+  if(!st) return null;
+  var banks = {};
+  Object.keys(st.banks || {}).forEach(function(k){ banks[k] = st.banks[k]; });
+  if(st.activeBank) banks[st.activeBank] = snapshotBank();
+  return {
+    v: 2,
+    rev: Math.max(0, Number(st.rev) || 0),
+    activeBank: st.activeBank,
+    nickname: st.nickname,
+    settings: st.settings,
+    ai: normalizeAiState(st.ai),
+    banks: banks
+  };
+}
+var st = null;
+function load(){
+  try{
+    var raw = localStorage.getItem(KEY);
+    if(!raw) return null;
+    var s = JSON.parse(raw);
+    if(!s || typeof s !== "object") return null;
+    return s;
+  }catch(e){ return null; }
+}
+function persistLocal(){
+  if(st.activeBank && st.banks) st.banks[st.activeBank] = snapshotBank();
+  try{ localStorage.setItem(KEY, JSON.stringify(serializeState())); }catch(e){}
+}
+function save(){
+  st.updatedAt = Date.now();
+  persistLocal();
+  schedulePush();
+}
+
+/* ---------- flow ---------- */
+function srsDelay(stage){ return [1, 2, 4, 7, 15][Math.min(Number(stage) || 0, 4)] * 86400000; }
+function bumpQ(id, ok){
+  if(!st.qstats || typeof st.qstats !== "object") st.qstats = {};
+  var r = st.qstats[id] || {a: 0, c: 0};
+  r.a = (Number(r.a) || 0) + 1;
+  if(ok) r.c = (Number(r.c) || 0) + 1;
+  st.qstats[id] = r;
+}
+function markWrong(id, picked, passed){
+  var prev = st.mistakes[id] || {};
+  st.mistakes[id] = {
+    picked: picked, passed: !!passed,
+    ts: Date.now(), stage: 0, due: Date.now() + 86400000,
+    n: (Number(prev.n) || 0) + 1
+  };
+}
+function markRight(id){
+  var m = st.mistakes[id];
+  if(!m) return;
+  var stage = (Number(m.stage) || 0) + 1;
+  m.stage = stage;
+  m.ts = Date.now();
+  m.due = Date.now() + srsDelay(stage);
+}
+function dueMistakes(){
+  if(!st.settings || !st.settings.srs) return [];
+  var now = Date.now(), out = [];
+  Object.keys(st.mistakes).forEach(function(k){
+    var id = Number(k);
+    if(!byId.has(id)) return;
+    if(st.used.indexOf(id) >= 0) return;
+    var m = st.mistakes[k];
+    if((Number(m.due) || 0) <= now) out.push(id);
+  });
+  out.sort(function(a, b){ return (Number(st.mistakes[a].due) || 0) - (Number(st.mistakes[b].due) || 0); });
+  return out;
+}
+function bumpTotal(key, n){
+  if(!st.totals || typeof st.totals !== "object") st.totals = {practiced:0, answered:0, correct:0, passed:0};
+  st.totals[key] = (Number(st.totals[key]) || 0) + n;
+  if(!st.daily || typeof st.daily !== "object") st.daily = {};
+  var k = todayKey();
+  if(!st.daily[k]) st.daily[k] = {practiced:0, answered:0, correct:0, passed:0};
+  st.daily[k][key] = (Number(st.daily[k][key]) || 0) + n;
+}
+function newRound(){
+  var keepNick = st.nickname, keepSet = st.settings;
+  bindBankData(st.activeBank);
+  st.banks[st.activeBank] = freshBankState();
+  BANK_FIELDS.forEach(function(k){ st[k] = st.banks[st.activeBank][k]; });
+  st.nickname = keepNick;
+  st.settings = keepSet;
+  st.tab = "practice";
+  save();
+  serveNext();
+}
+
+async function switchBank(id){
+  if(!BANK_MAP[id]) return;
+  var target = BANK_MAP[id];
+  if(!(target.ready && target.count)){
+    toast("这个题库还在准备中");
+    return;
+  }
+  if(id === st.activeBank && st.tab !== "banks" && target.loaded){ render(); return; }
+  var ok = await ensureBankData(id);
+  if(!ok){ toast("题库加载失败，请检查网络后重试"); return; }
+  if(st.activeBank && st.banks) st.banks[st.activeBank] = snapshotBank();
+  bindBankData(id);                       // 数据已就绪，再切全局数据
+  st.activeBank = id;
+  if(!st.banks[id]) st.banks[id] = freshBankState();
+  BANK_FIELDS.forEach(function(k){ st[k] = st.banks[id][k]; });
+  if(st.tab === "banks") st.tab = "practice";
+  // 数据是后加载的：若队列为空且无历史，则补一份（跳过缺图题）
+  if((!st.queue || !st.queue.length) && !(st.used && st.used.length)){
+    st.queue = shuffle(QS.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; }));
+  }
+  if(st.cur == null && !st.review) serveNext();
+  save();
+  render();
+  window.scrollTo({ top: 0, behavior: "smooth" });
+}
+
+function bankSummary(id){
+  var b = st.banks && st.banks[id];
+  var total = (BANK_MAP[id] && BANK_MAP[id].count) || 0;
+  if(!b) return { practiced: 0, total: total, acc: 0, wrong: 0, last: 0 };
+  var a = Number(b.stats && b.stats.answered) || 0;
+  var c = Number(b.stats && b.stats.correct) || 0;
+  return {
+    practiced: Array.isArray(b.used) ? b.used.length : 0,
+    total: total,
+    acc: a ? Math.round(c / a * 100) : 0,
+    wrong: b.mistakes ? Object.keys(b.mistakes).length : 0,
+    last: Number(b.updatedAt) || 0
+  };
+}
+function serveNext(){
+  st.picked = null; st.revealed = false; st.passed = false;
+  padSel = 0;
+  if(st.review){
+    if(!st.review.queue.length){
+      var rkDone = st.review.kind || "wrong";
+      var rlDone = st.review.label;
+      st.review = null; st.cur = null;
+      st.tab = (rkDone === "topic") ? "me"
+             : (rkDone === "single") ? "practice"
+             : (rkDone === "marked") ? "marks" : "wrong";
+      save(); render();
+      if(rkDone === "topic") toast("「" + rlDone + "」专项完成");
+      else if(rkDone === "single") toast("单题练习结束，继续刷题");
+      else if(rkDone === "marked") toast("收藏题练习完成");
+      else toast("错题重练完成");
+      return;
+    }
+    st.cur = st.review.queue.pop();
+    bumpTotal("practiced", 1);
+  }else{
+    var due = dueMistakes();
+    if(due.length){
+      st.cur = due[0];
+      var qi = st.queue.indexOf(st.cur);
+      if(qi >= 0) st.queue.splice(qi, 1);
+      if(st.used.indexOf(st.cur) < 0) st.used.push(st.cur);
+      bumpTotal("practiced", 1);
+    }else{
+      if(!st.queue.length){ st.cur = null; save(); render(); return; }
+      st.cur = st.queue.pop();
+      if(st.used.indexOf(st.cur) < 0) st.used.push(st.cur);
+      bumpTotal("practiced", 1);
+    }
+  }
+  save(); render();
+}
+function pick(idx){
+  if(st.revealed || st.cur == null) return;
+  var q = byId.get(st.cur);
+  if(idx < 0 || idx >= q.options.length) return;
+  st.picked = idx;
+  if(st.settings && st.settings.instant){ submit(); return; }
+  save(); render();
+}
+function submit(){
+  if(st.cur == null || st.revealed || st.picked == null) return;
+  var q = byId.get(st.cur);
+  var ok = st.picked === q.answer;
+  st.revealed = true;
+  markActive();
+  st.combo = ok ? (Number(st.combo) || 0) + 1 : 0;
+  if(st.combo > (Number(st.bestCombo) || 0)) st.bestCombo = st.combo;
+  bumpTotal("answered", 1);
+  if(ok) bumpTotal("correct", 1);
+  bumpQ(q.id, ok);
+  if(st.review){
+    st.review.done = (st.review.done || 0) + 1;
+    var rkSub = st.review.kind || "wrong";
+    if(ok && rkSub === "wrong" && st.mistakes[q.id]) delete st.mistakes[q.id];
+    if(!ok) markWrong(q.id, st.picked, false);
+  }else{
+    st.stats.answered++;
+    if(ok){ st.stats.correct++; markRight(q.id); }
+    else { markWrong(q.id, st.picked, false); }
+  }
+  save(); render();
+  if(syncState === "error") requestSync(true);   // 上次同步失败：每次提交都再试一次
+  if(ok) fireCombo(st.combo);
+  if(ok && st.review) toast("答对了，已移出错题本");
+  maybeShowSponsor();   // 本日答题超过 100 题：弹一次赞助开发者弹窗
+}
+function pass(){
+  if(st.cur == null || st.revealed) return;
+  var q = byId.get(st.cur);
+  st.revealed = true; st.passed = true;
+  markActive();
+  st.combo = 0;
+  bumpTotal("passed", 1);
+  if(!st.review) st.stats.passed++;
+  markWrong(q.id, null, true);
+  save(); render();
+  maybeShowSponsor();
+}
+function startReview(){
+  var ids = Object.keys(st.mistakes).map(Number);
+  if(!ids.length){ toast("错题本是空的"); return; }
+  st.review = {queue: shuffle(ids), total: ids.length, kind: "wrong"};
+  st.tab = "practice";
+  serveNext();
+}
+function reviewOne(id, kind){
+  if(!byId.has(id)) return;
+  st.review = {queue:[id], total:1, kind: kind || "wrong", single: true};
+  st.tab = "practice";
+  serveNext();
+}

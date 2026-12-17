@@ -1,0 +1,618 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<meta name="robots" content="noindex,nofollow">
+<title>数据后台 · 医学题库</title>
+<style>
+:root{
+  --paper:#f4f1ea; --card:#fff; --line:#e4ded1; --ink:#241f19; --ink2:#5d5548; --ink3:#918878;
+  --accent:#b23a2e; --green:#2f7d5f; --gold:#b58a45;
+  --serif:"Songti SC","Noto Serif SC","SimSun",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;
+}
+*{box-sizing:border-box}
+body{
+  margin:0;background:
+    radial-gradient(circle at 10% -6%, #fffdf7 0%, transparent 55%),
+    radial-gradient(circle at 94% 3%, #f7f1e6 0%, transparent 45%),
+    var(--paper);
+  color:var(--ink);font-family:var(--sans);-webkit-font-smoothing:antialiased;min-height:100vh;
+}
+.seal{width:38px;height:38px;border-radius:9px;background:var(--accent);color:#fff;display:grid;place-items:center;
+  font-family:var(--serif);font-size:21px;flex:0 0 auto;box-shadow:0 3px 8px rgba(178,58,46,.22)}
+h1{font-family:var(--serif);font-size:20px;margin:0;font-weight:600}
+.sub{font-size:11.5px;color:var(--ink3);margin-top:2px;letter-spacing:.06em}
+
+/* login */
+.login{min-height:100vh;display:flex;padding:20px}
+.login[hidden]{display:none}
+.login-card{width:100%;max-width:360px;margin:auto;background:#fff;border:1px solid var(--line);border-radius:20px;
+  padding:26px 24px 20px;box-shadow:0 12px 44px rgba(90,70,40,.09)}
+.login-head{display:flex;align-items:center;gap:11px;margin-bottom:16px}
+.login p.lead{font-size:12.5px;color:var(--ink2);line-height:1.75;margin:0 0 16px}
+label{display:block;font-size:11.5px;color:var(--ink3);margin:0 0 5px;letter-spacing:.05em}
+input{width:100%;height:42px;border:1px solid var(--line);border-radius:10px;padding:0 12px;font-size:15px;
+  font-family:inherit;background:#fff;color:var(--ink);outline:none;margin-bottom:12px}
+input:focus{border-color:#c3b393;box-shadow:0 0 0 3px rgba(195,179,147,.16)}
+.btn{font-family:inherit;font-size:14px;border-radius:10px;border:1px solid transparent;cursor:pointer;padding:10px 18px;transition:.15s}
+.btn.primary{background:var(--accent);color:#fff;width:100%;height:42px}
+.btn.primary:hover{background:#9d3126}
+.btn.ghost{background:#fff;border-color:#dcd3c2;color:#5d5548}
+.btn.ghost:hover{background:#faf7f0}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.err{min-height:17px;font-size:12px;color:#c9483c;margin-top:8px}
+.hint{font-size:11px;color:#a29a8b;line-height:1.7;margin-top:12px;text-align:center}
+
+/* dash */
+.wrap{max-width:1080px;margin:0 auto;padding:20px 18px 50px}
+.top{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;margin-bottom:16px}
+.brand{display:flex;align-items:center;gap:11px}
+.tools{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--ink3)}
+.kpis{display:grid;grid-template-columns:repeat(6,1fr);gap:10px;margin-bottom:14px}
+.kpi{background:#fff;border:1px solid var(--line);border-radius:14px;padding:12px 13px}
+.kpi .k{font-size:11.5px;color:var(--ink3);letter-spacing:.03em}
+.kpi .v{font-size:23px;font-weight:600;font-variant-numeric:tabular-nums;margin-top:3px;line-height:1.2}
+.kpi .v small{font-size:11.5px;font-weight:400;color:var(--ink3);margin-left:3px}
+.kpi .s{font-size:11px;color:var(--ink3);margin-top:3px}
+.grid{display:grid;grid-template-columns:1.35fr 1fr;gap:12px;margin-bottom:12px}
+.card{background:#fff;border:1px solid var(--line);border-radius:16px;padding:15px 16px;min-width:0}
+.card h2{font-size:13.5px;margin:0 0 10px;font-weight:600;color:var(--ink);display:flex;align-items:center;gap:7px}
+.card h2 .tag{font-size:10.5px;font-weight:400;color:var(--ink3);background:#f4efe4;padding:1px 6px;border-radius:5px}
+canvas{width:100%;display:block}
+.rows{display:flex;flex-direction:column;gap:7px;margin-top:2px}
+.row{display:flex;align-items:center;gap:8px;font-size:12.5px}
+.row .idx{width:16px;color:var(--ink3);font-variant-numeric:tabular-nums;flex:0 0 auto}
+.row .nm{width:96px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2);flex:0 0 auto}
+.row .track{flex:1;height:9px;background:#f2ece0;border-radius:99px;overflow:hidden;min-width:40px}
+.row .track > i{display:block;height:100%;background:linear-gradient(90deg,#b23a2e,#e0a394);border-radius:99px}
+.row .val{width:52px;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink);flex:0 0 auto}
+.wq{display:flex;align-items:center;gap:8px;font-size:12.5px;margin-bottom:7px}
+.wq .no{width:42px;flex:0 0 auto;color:var(--ink3);font-variant-numeric:tabular-nums}
+.wq .txt{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--ink2)}
+.wq .cnt{width:34px;text-align:right;color:var(--accent);font-weight:600;flex:0 0 auto}
+.wq .bar{width:64px;height:6px;background:#f2ece0;border-radius:99px;overflow:hidden;flex:0 0 auto}
+.wq .bar > i{display:block;height:100%;background:#c9a15c;border-radius:99px}
+table{width:100%;border-collapse:collapse;font-size:12.5px}
+th,td{padding:9px 8px;text-align:left;border-bottom:1px solid #f1ece2;white-space:nowrap}
+th{font-size:11px;color:var(--ink3);font-weight:500;letter-spacing:.04em;background:#fcfaf5}
+td.num{text-align:right;font-variant-numeric:tabular-nums}
+tbody tr:hover{background:#fdfbf6}
+.tblwrap{overflow:auto;max-height:420px;border-radius:10px}
+.empty{color:var(--ink3);font-size:12.5px;padding:16px 2px}
+footer.note{margin-top:14px;font-size:11px;color:#a29a8b;line-height:1.9}
+.pill{font-size:10.5px;padding:1px 6px;border-radius:5px;background:#f4efe4;color:#7b7263}
+.pill.ok{background:#eef7f1;color:#2f7d5f}
+.pill.warn{background:#fdf3ec;color:#b5783a}
+/* 分题库数据 */
+.bkts{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px}
+.bk{border:1px solid #efe9dd;border-radius:12px;padding:11px 12px;background:#fdfcf9;min-width:0}
+.bk.zero{opacity:.62}
+.bk-h{display:flex;align-items:center;gap:9px;margin-bottom:9px}
+.bk .seal{width:28px;height:28px;border-radius:7px;font-size:15px;box-shadow:none}
+.bk-t{min-width:0;flex:1}
+.bk-n{font-size:12.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bk-c{font-size:10.5px;color:var(--ink3);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bk-v{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;flex:0 0 auto}
+.bk-v small{font-size:10.5px;font-weight:400;color:var(--ink3);margin-left:2px}
+.bk .track{height:7px;background:#f2ece0;border-radius:99px;overflow:hidden}
+.bk .track > i{display:block;height:100%;background:linear-gradient(90deg,#b23a2e,#e0a394);border-radius:99px}
+.bk-f{display:flex;gap:10px;flex-wrap:wrap;font-size:11px;color:var(--ink2);margin-top:8px}
+.bk-f b{font-weight:600;color:var(--ink);font-variant-numeric:tabular-nums}
+/* 题库徽标 / 用户分布 chip */
+.btag{width:18px;height:18px;border-radius:5px;background:#f4efe4;color:#8a5a3a;font-size:10.5px;display:grid;place-items:center;flex:0 0 auto;font-family:var(--serif)}
+.btag.b-waike{background:#f9e9e5;color:#b23a2e}
+.btag.b-neike_xt{background:#e7f2ec;color:#2f7d5f}
+.chips{display:flex;gap:4px;flex-wrap:wrap}
+.chip{font-size:10.5px;padding:1px 6px;border-radius:5px;background:#f4efe4;color:#6d6457;white-space:nowrap;font-variant-numeric:tabular-nums}
+.chip i{font-style:normal;font-family:var(--serif);margin-right:2px;color:#8a5a3a}
+@media (max-width:900px){
+  .kpis{grid-template-columns:repeat(3,1fr)}
+  .grid{grid-template-columns:1fr}
+  .bkts{grid-template-columns:1fr}
+}
+@media (max-width:560px){
+  .wrap{padding:14px 12px 40px}
+  .kpis{grid-template-columns:1fr 1fr;gap:8px}
+  .kpi .v{font-size:20px}
+  .row .nm{width:72px}
+  .card{padding:13px 12px}
+}
+
+/* 账号管理 */
+.acct-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.acct-box{border:1px solid #efe9dd;border-radius:12px;padding:12px 13px;background:#fdfcf9;min-width:0}
+.acct-box h3{font-size:12.5px;margin:0 0 4px;color:var(--ink)}
+.acct-box p{font-size:11.5px;color:var(--ink3);line-height:1.65;margin:0 0 9px}
+.acct-box code{background:#f4efe4;border-radius:4px;padding:0 4px;font-size:11px}
+.acct-ta{width:100%;min-height:112px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;
+  font:12.5px/1.6 var(--sans);color:var(--ink);background:#fff;resize:vertical;margin-bottom:9px;outline:none}
+.acct-ta:focus{border-color:#c3b393;box-shadow:0 0 0 3px rgba(195,179,147,.16)}
+.acct-row{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
+.acct-row input{flex:1;min-width:88px;height:36px;margin-bottom:0;font-size:12.5px;border-radius:8px;padding:0 9px}
+.acct-box .btn.primary{width:auto;height:36px;padding:0 14px;font-size:13px}
+.tblwrap.small{max-height:280px}
+</style>
+</head>
+<body>
+
+<div class="login" id="login">
+  <div class="login-card">
+    <div class="login-head">
+      <div class="seal">管</div>
+      <div><h1>题库数据后台</h1><div class="sub">管理员登录</div></div>
+    </div>
+    <p class="lead">查看用户刷题量、正确率与错题分布，仅管理员可访问。</p>
+    <label for="user">管理员账号</label>
+    <input id="user" autocomplete="username" placeholder="账号">
+    <label for="pass">密码</label>
+    <input id="pass" type="password" autocomplete="current-password" placeholder="密码">
+    <button class="btn primary" id="btnLogin">登录</button>
+    <div class="err" id="err"></div>
+    <div class="hint">管理员账号由服务端配置 · 请勿把此页地址公开分享</div>
+  </div>
+</div>
+
+<div class="wrap" id="dash" hidden>
+  <div class="top">
+    <div class="brand">
+      <div class="seal">管</div>
+      <div><h1>题库数据后台</h1><div class="sub" id="subtitle">题库 · 抽题练习</div></div>
+    </div>
+    <div class="tools">
+      <span id="stamp">—</span>
+      <button class="btn ghost" id="btnPwd">改密码</button>
+      <button class="btn ghost" id="btnRefresh">刷新</button>
+      <button class="btn ghost" id="btnOut">退出</button>
+    </div>
+  </div>
+
+  <section class="kpis" id="kpis"></section>
+
+  <section class="card" style="margin-bottom:12px">
+    <h2>分题库数据 <span class="tag">多题库合计见上方 KPI</span></h2>
+    <div class="bkts" id="banks"></div>
+  </section>
+
+  <section class="grid">
+    <div class="card">
+      <h2>近 30 天活跃 <span class="tag">按最后同步日期</span></h2>
+      <canvas id="daily" height="230"></canvas>
+    </div>
+    <div class="card">
+      <h2>刷题量排行 <span class="tag">Top 10</span></h2>
+      <div class="rows" id="rank"></div>
+    </div>
+    <div class="card">
+      <h2>错题集中度 <span class="tag">Top 12</span></h2>
+      <div id="wrong"></div>
+    </div>
+    <div class="card">
+      <h2>正确率分布 <span class="tag">按用户</span></h2>
+      <div class="rows" id="dist"></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>用户明细 <span class="tag" id="ucount"></span></h2>
+    <div class="tblwrap"><table>
+      <thead><tr><th>用户</th><th>ID</th><th class="num">累计刷题</th><th class="num">已作答</th><th class="num">正确率</th><th class="num">错题</th><th>题库分布</th><th>最后同步</th></tr></thead>
+      <tbody id="tbody"></tbody>
+    </table></div>
+  </section>
+
+  <section class="card" style="margin-top:12px">
+    <h2>账号管理 <span class="tag" id="acctCount">—</span></h2>
+    <div class="acct-grid">
+      <div class="acct-box">
+        <h3>批量导入账号</h3>
+        <p>每行一个：<code>账号,初始密码,姓名（可选）</code>，支持逗号或 Tab 分隔；已存在的账号会跳过。初始密码登录后需修改。</p>
+        <textarea class="acct-ta" id="importText" placeholder="2026001,abc12345,张三&#10;2026002,def67890"></textarea>
+        <div class="acct-row"><button class="btn primary" id="btnImport" type="button">导入账号</button><span class="pill" id="importMsg"></span></div>
+      </div>
+      <div class="acct-box">
+        <h3>零散新增用户</h3>
+        <p>为单个用户创建账号和初始密码，首次用初始密码登录后会提示到「我的」更新密码。</p>
+        <div class="acct-row">
+          <input id="newUser" placeholder="账号" maxlength="32" autocomplete="off">
+          <input id="newPass" placeholder="初始密码（≥6位）" maxlength="64" autocomplete="off">
+          <input id="newName" placeholder="姓名（可选）" maxlength="20" autocomplete="off">
+        </div>
+        <div class="acct-row" style="margin-top:8px"><button class="btn primary" id="btnAddUser" type="button">新增用户</button><span class="pill" id="addMsg"></span></div>
+      </div>
+    </div>
+    <div class="tblwrap small" style="margin-top:12px"><table>
+      <thead><tr><th>账号</th><th>姓名</th><th>状态</th><th>进度</th><th>最后登录</th><th>创建时间</th></tr></thead>
+      <tbody id="usersTbody"></tbody>
+    </table></div>
+  </section>
+
+  <footer class="note" id="note"></footer>
+</div>
+
+<script>
+const QIDX = /*__QIDX__*/;      // { bankId: { qid: [题号, 题干摘要] } }
+const BANKS = /*__BANKS__*/;    // [{ id, name, short, seal, count }]
+var TOTAL_Q = 0, BANK_MAP = {};
+BANKS.forEach(function(b){ TOTAL_Q += Number(b.count) || 0; BANK_MAP[b.id] = b; });
+function bankOf(id){
+  return BANK_MAP[id] || { id: id, name: id, short: id, seal: "?", count: 0 };
+}
+
+var tmr = null, lastDaily = null;
+
+function $(id){ return document.getElementById(id); }
+function esc(s){
+  return String(s == null ? "" : s).replace(/[&<>"]/g, function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];
+  });
+}
+function num(n){ return (Number(n) || 0).toLocaleString("zh-CN"); }
+function pct(a, b){ return b > 0 ? Math.round(a / b * 100) : 0; }
+function fmtTime(s){
+  if(!s) return "—";
+  var d = new Date(s);
+  if(isNaN(d)) return "—";
+  var p = function(x){ return x < 10 ? "0" + x : "" + x; };
+  return (d.getMonth() + 1) + "-" + p(d.getDate()) + " " + p(d.getHours()) + ":" + p(d.getMinutes());
+}
+
+async function adminReq(method, path, body){
+  var opt = { method: method, credentials: "same-origin", headers: {} };
+  if(body !== undefined){ opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
+  var res = await fetch(path, opt);
+  var data = null;
+  try{ data = await res.json(); }catch(e){}
+  if(!res.ok){
+    var err = new Error((data && (data.message || data.error)) || ("HTTP " + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  return data;
+}
+
+/* ---------- auth ---------- */
+function showLogin(){
+  $("login").hidden = false; $("dash").hidden = true;
+  clearInterval(tmr);
+}
+function showDash(){
+  $("login").hidden = true; $("dash").hidden = false;
+}
+async function doLogin(){
+  var u = $("user").value.trim(), p = $("pass").value;
+  $("err").textContent = "";
+  if(!u || !p){ $("err").textContent = "请输入账号和密码"; return; }
+  var b = $("btnLogin"); b.disabled = true; b.textContent = "登录中…";
+  try{
+    await adminReq("POST", "/api/admin/login", { username: u, password: p });
+    b.disabled = false; b.textContent = "登录";
+    $("pass").value = "";
+    showDash();
+    loadStats();
+    loadUsers();
+    clearInterval(tmr);
+    tmr = setInterval(function(){ if(!document.hidden){ loadStats(true); } }, 60000);
+  }catch(e){
+    b.disabled = false; b.textContent = "登录";
+    $("err").textContent = e.status === 401 ? "账号或密码不正确" : (e.message || "登录失败，请检查网络");
+  }
+}
+async function doLogout(){
+  clearInterval(tmr);
+  try{ await adminReq("POST", "/api/admin/logout", {}); }catch(e){}
+  showLogin();
+}
+
+/* ---------- data ---------- */
+async function loadStats(silent){
+  try{
+    var d = await adminReq("GET", "/api/admin/stats");
+    render(d);
+  }catch(e){
+    if(e.status === 401){
+      showLogin(); $("err").textContent = "登录已过期，请重新登录";
+      return;
+    }
+    if(!silent) $("stamp").textContent = "刷新失败";
+  }
+}
+
+function render(d){
+  if(!d){ return; }
+  var k = d.kpi || {};
+  var acc = pct(k.correct, k.answered);
+  var per = k.users ? Math.round(k.practiced / k.users) : 0;
+  var kpis = [
+    ["总用户数", num(k.users), "近 7 天活跃 " + num(k.active7)],
+    ["累计刷题量", num(k.practiced), "人均 " + num(per) + " 题"],
+    ["累计作答", num(k.answered), "「不会」跳过 " + num(k.passed)],
+    ["整体正确率", acc + "%", "答对 " + num(k.correct) + " 题"],
+    ["错题总量", num(k.wrong), "待复习题目数"],
+    ["今日活跃", num(k.active_today), "按最后同步计"]
+  ];
+  $("kpis").innerHTML = kpis.map(function(x){
+    return '<div class="kpi"><div class="k">' + x[0] + '</div><div class="v">' + x[1] +
+           '</div><div class="s">' + x[2] + '</div></div>';
+  }).join("");
+
+  drawDaily(fillDaily(d.daily || []));
+  renderRank(d.users || []);
+  renderBanks(d.bankStats || []);
+  renderWrong(d.topWrong || []);
+
+  var users = d.users || [];
+  var buckets = [
+    {label: "80% 以上", n: 0, cls: "ok"},
+    {label: "60% ~ 80%", n: 0, cls: ""},
+    {label: "40% ~ 60%", n: 0, cls: "warn"},
+    {label: "40% 以下", n: 0, cls: "warn"}
+  ];
+  users.forEach(function(u){
+    if(!u.answered) return;
+    var a = u.correct / u.answered * 100;
+    if(a >= 80) buckets[0].n++;
+    else if(a >= 60) buckets[1].n++;
+    else if(a >= 40) buckets[2].n++;
+    else buckets[3].n++;
+  });
+  var bmax = Math.max(1, buckets[0].n, buckets[1].n, buckets[2].n, buckets[3].n);
+  $("dist").innerHTML = buckets.map(function(b){
+    return '<div class="row"><span class="nm" style="width:86px">' + b.label + '</span>' +
+           '<span class="track"><i style="width:' + (b.n / bmax * 100).toFixed(1) + '%"></i></span>' +
+           '<span class="val">' + b.n + ' 人</span></div>';
+  }).join("") || '<div class="empty">暂无数据</div>';
+
+  $("ucount").textContent = users.length + " 人";
+  $("tbody").innerHTML = users.length ? users.map(function(u){
+    var a = u.answered ? pct(u.correct, u.answered) + "%" : "—";
+    return '<tr><td>' + esc(u.name) + '</td><td style="color:#918878">' + esc(u.uid) + '</td>' +
+           '<td class="num">' + num(u.practiced) + '</td><td class="num">' + num(u.answered) + '</td>' +
+           '<td class="num">' + a + '</td><td class="num">' + num(u.wrong_cnt) + '</td>' +
+           '<td>' + byBankCell(u) + '</td>' +
+           '<td>' + fmtTime(u.updated_at) + '</td></tr>';
+  }).join("") : '<tr><td colspan="8" class="empty">暂无用户数据</td></tr>';
+
+  $("stamp").textContent = "更新于 " + fmtTime(d.generatedAt);
+  $("note").textContent = "口径：累计刷题量 = 各题库累计抽到并练习过的题目次数之和；累计作答 = 提交过答案的题次（不含「不会」）；正确率 = 答对 ÷ 已作答；错题 = 各题库错题本现存条数之和。旧版单题库（v1）数据自动计入「中医外科学」；分题库明细见「分题库数据」与用户明细的「题库分布」。数据来自用户主动同步的练习状态，仅供教学参考。";
+}
+
+// 分题库数据卡：按 BANKS 固定顺序展示，无数据的题库淡显
+function renderBanks(list){
+  var map = {};
+  (list || []).forEach(function(b){ map[b.bank] = b; });
+  var max = 1;
+  BANKS.forEach(function(b){ var s = map[b.id]; if(s && s.practiced > max) max = s.practiced; });
+  $("banks").innerHTML = BANKS.map(function(b){
+    var s = map[b.id] || { users: 0, practiced: 0, answered: 0, correct: 0, passed: 0, wrong: 0 };
+    var acc = s.answered ? pct(s.correct, s.answered) + "%" : "—";
+    var zero = !s.practiced && !s.answered;
+    return '<div class="bk' + (zero ? ' zero' : '') + '">' +
+      '<div class="bk-h"><span class="seal">' + esc(b.seal) + '</span>' +
+        '<div class="bk-t"><div class="bk-n">' + esc(b.name) + '</div>' +
+        '<div class="bk-c">题库 ' + num(b.count) + ' 题 · ' + num(s.users) + ' 人练习</div></div>' +
+        '<div class="bk-v">' + num(s.practiced) + '<small>题</small></div></div>' +
+      '<div class="track"><i style="width:' + (s.practiced / max * 100).toFixed(1) + '%"></i></div>' +
+      '<div class="bk-f"><span>作答 <b>' + num(s.answered) + '</b></span>' +
+        '<span>正确率 <b>' + acc + '</b></span>' +
+        '<span>错题 <b>' + num(s.wrong) + '</b></span></div></div>';
+  }).join("");
+}
+
+// 用户明细「题库分布」列：每个练过的题库一个 chip，悬停看明细
+function byBankCell(u){
+  var bb = u.by_bank || {};
+  var ids = BANKS.map(function(b){ return b.id; }).filter(function(id){ return bb[id]; });
+  if(!ids.length) return '<span style="color:#c0b8a8">—</span>';
+  return '<div class="chips">' + ids.map(function(id){
+    var v = bb[id] || {}, b = bankOf(id);
+    var tip = b.name + "：刷题 " + num(v.p) + " · 作答 " + num(v.a) +
+              " · 正确率 " + (v.a ? pct(v.c, v.a) + "%" : "—") + " · 错题 " + num(v.w);
+    return '<span class="chip" title="' + esc(tip) + '"><i>' + esc(b.seal) + '</i>' + num(v.p) + '</span>';
+  }).join("") + '</div>';
+}
+
+function fillDaily(list){
+  var map = {};
+  list.forEach(function(x){ map[x.d] = x.n; });
+  var out = [], now = new Date();
+  for(var i = 29; i >= 0; i--){
+    var d = new Date(now.getTime() - i * 86400000);
+    var key = d.getFullYear() + "-" + ("0" + (d.getMonth() + 1)).slice(-2) + "-" + ("0" + d.getDate()).slice(-2);
+    out.push({ d: key, n: map[key] || 0 });
+  }
+  return out;
+}
+
+function drawDaily(points){
+  lastDaily = points;
+  var cv = $("daily");
+  var w = cv.clientWidth || 560, h = 230;
+  var dpr = window.devicePixelRatio || 1;
+  cv.width = w * dpr; cv.height = h * dpr;
+  var c = cv.getContext("2d");
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, w, h);
+
+  var L = 30, R = 8, T = 12, B = 22;
+  var iw = w - L - R, ih = h - T - B;
+  var max = Math.max(1, Math.max.apply(null, points.map(function(p){ return p.n; })));
+  var ticks = Math.min(4, max);
+  c.font = "11px " + getComputedStyle(document.body).fontFamily;
+  c.textAlign = "right"; c.textBaseline = "middle";
+  for(var i = 0; i <= ticks; i++){
+    var v = Math.round(max * i / ticks);
+    var y = T + ih - ih * i / ticks;
+    c.strokeStyle = "rgba(0,0,0,.06)";
+    c.beginPath(); c.moveTo(L, y); c.lineTo(L + iw, y); c.stroke();
+    c.fillStyle = "#a29a8b"; c.fillText(String(v), L - 6, y);
+  }
+
+  var n = points.length;
+  var slot = iw / n;
+  var bw = Math.max(3, Math.min(16, slot * 0.58));
+  points.forEach(function(p, i){
+    var x = L + slot * (i + 0.5);
+    var bh = ih * (p.n / max);
+    if(p.n > 0 && bh < 2) bh = 2;
+    var y = T + ih - bh;
+    var g = c.createLinearGradient(0, y, 0, T + ih);
+    g.addColorStop(0, "#b23a2e"); g.addColorStop(1, "#e7b7ac");
+    c.fillStyle = g;
+    var r = Math.min(4, bw / 2);
+    c.beginPath();
+    c.moveTo(x - bw / 2, T + ih);
+    c.lineTo(x - bw / 2, y + r);
+    c.quadraticCurveTo(x - bw / 2, y, x - bw / 2 + r, y);
+    c.lineTo(x + bw / 2 - r, y);
+    c.quadraticCurveTo(x + bw / 2, y, x + bw / 2, y + r);
+    c.lineTo(x + bw / 2, T + ih);
+    c.closePath(); c.fill();
+  });
+
+  c.fillStyle = "#a29a8b"; c.textAlign = "center"; c.textBaseline = "alphabetic";
+  var step = Math.ceil(n / 6);
+  points.forEach(function(p, i){
+    if(i % step === 0 || i === n - 1){
+      c.fillText(p.d.slice(5), L + slot * (i + 0.5), h - 6);
+    }
+  });
+}
+
+function renderRank(users){
+  var top = users.slice(0, 10);
+  var max = Math.max(1, Math.max.apply(null, top.map(function(u){ return u.practiced; })));
+  $("rank").innerHTML = top.length ? top.map(function(u, i){
+    return '<div class="row"><span class="idx">' + (i + 1) + '</span>' +
+           '<span class="nm" title="' + esc(u.name) + '">' + esc(u.name) + '</span>' +
+           '<span class="track"><i style="width:' + (u.practiced / max * 100).toFixed(1) + '%"></i></span>' +
+           '<span class="val">' + num(u.practiced) + '</span></div>';
+  }).join("") : '<div class="empty">暂无数据</div>';
+}
+
+function renderWrong(list){
+  var max = Math.max(1, Math.max.apply(null, list.map(function(x){ return x.n; })));
+  $("wrong").innerHTML = list.length ? list.map(function(x){
+    // 多题库：x.bank 标识来自哪个库；旧数据没有 bank 时按外科处理
+    var bank = x.bank || (BANKS[0] && BANKS[0].id) || "waike";
+    var it = (QIDX[bank] || {})[x.qid];
+    var no = it ? it[0] : x.qid;
+    var stem = it ? it[1] : ("题目 #" + x.qid);
+    var b = bankOf(bank);
+    return '<div class="wq"><span class="btag b-' + esc(bank) + '" title="' + esc(b.name) + '">' + esc(b.seal) + '</span>' +
+           '<span class="no">#' + no + '</span>' +
+           '<span class="txt" title="' + esc(stem) + '">' + esc(stem) + '</span>' +
+           '<span class="bar"><i style="width:' + (x.n / max * 100).toFixed(0) + '%"></i></span>' +
+           '<span class="cnt">' + x.n + '</span></div>';
+  }).join("") : '<div class="empty">暂无错题记录</div>';
+}
+
+async function changePwd(){
+  var oldP = prompt("请输入当前管理员密码：");
+  if(oldP === null) return;
+  var newP = prompt("请输入新管理员密码（至少 8 位）：");
+  if(newP === null) return;
+  if(!newP || newP.length < 8){ alert("新密码至少 8 位"); return; }
+  try{
+    await adminReq("POST", "/api/admin/change-password", { oldPassword: oldP, newPassword: newP });
+    alert("管理员密码已更新，下次请用新密码登录");
+  }catch(e){
+    alert(e.message || "修改失败，请稍后重试");
+  }
+}
+
+/* ---------- accounts ---------- */
+async function loadUsers(){
+  try{
+    var r = await adminReq("GET", "/api/admin/users");
+    renderUsers(r.users || []);
+  }catch(e){
+    if(e.status === 401) showLogin();
+  }
+}
+function renderUsers(list){
+  $("acctCount").textContent = list.length + " 个账号";
+  $("usersTbody").innerHTML = list.length ? list.map(function(u){
+    var st = u.mustChangePassword ? '<span class="pill warn">待改密</span>' : '<span class="pill ok">正常</span>';
+    return '<tr><td><b>' + esc(u.username) + '</b></td><td>' + (esc(u.name) || '—') + '</td><td>' + st + '</td>' +
+           '<td>' + (u.has_state ? ('已练 ' + num(u.practiced) + ' 题') : '—') + '</td>' +
+           '<td>' + fmtTime(u.last_login_at) + '</td><td>' + fmtTime(u.created_at) + '</td></tr>';
+  }).join("") : '<tr><td colspan="6" class="empty">暂无账号</td></tr>';
+}
+function setMsg(id, text, cls){
+  var el = $(id);
+  el.className = "pill" + (cls ? " " + cls : "");
+  el.textContent = text || "";
+}
+async function importUsers(){
+  var txt = ($("importText").value || "").trim();
+  if(!txt){ setMsg("importMsg", "请先粘贴账号内容", "warn"); return; }
+  var btn = $("btnImport"); btn.disabled = true; btn.textContent = "导入中…";
+  try{
+    var r = await adminReq("POST", "/api/admin/users/import", { text: txt });
+    var sp = r.summary || {};
+    setMsg("importMsg", "新增 " + num(sp.added) + " · 跳过 " + num(sp.skipped) + " · 失败 " + num(sp.invalid), sp.added ? "ok" : (sp.invalid ? "warn" : ""));
+    if(sp.added){ $("importText").value = ""; loadUsers(); }
+    if(sp.invalid && r.invalid && r.invalid.length){
+      alert("以下行未导入：\n" + r.invalid.slice(0, 6).map(function(x){ return x.line + "：" + x.reason; }).join("\n"));
+    }
+  }catch(e){
+    if(e.status === 401){ showLogin(); return; }
+    setMsg("importMsg", e.message || "导入失败", "warn");
+  }finally{
+    btn.disabled = false; btn.textContent = "导入账号";
+  }
+}
+async function addUser(){
+  var u = $("newUser").value.trim(), p = $("newPass").value, n = $("newName").value.trim();
+  if(!u || !p){ setMsg("addMsg", "账号和初始密码都要填写", "warn"); return; }
+  var btn = $("btnAddUser"); btn.disabled = true; btn.textContent = "新增中…";
+  try{
+    var r = await adminReq("POST", "/api/admin/users", { username: u, password: p, displayName: n });
+    setMsg("addMsg", "已新增 " + r.user.username, "ok");
+    $("newUser").value = ""; $("newPass").value = ""; $("newName").value = "";
+    loadUsers();
+  }catch(e){
+    if(e.status === 401){ showLogin(); return; }
+    setMsg("addMsg", e.message || "新增失败", "warn");
+  }finally{
+    btn.disabled = false; btn.textContent = "新增用户";
+  }
+}
+
+/* ---------- bind ---------- */
+$("btnLogin").addEventListener("click", doLogin);
+$("pass").addEventListener("keydown", function(e){ if(e.key === "Enter") doLogin(); });
+$("user").addEventListener("keydown", function(e){ if(e.key === "Enter") $("pass").focus(); });
+$("btnRefresh").addEventListener("click", function(){ loadStats(false); loadUsers(); });
+$("btnPwd").addEventListener("click", changePwd);
+$("btnOut").addEventListener("click", doLogout);
+$("btnImport").addEventListener("click", importUsers);
+$("btnAddUser").addEventListener("click", addUser);
+$("newPass").addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); addUser(); } });
+window.addEventListener("resize", function(){
+  if(!$("dash").hidden && lastDaily) drawDaily(lastDaily);
+});
+
+/* ---------- boot ---------- */
+(async function boot(){
+  try{
+    $("subtitle").textContent = BANKS.map(function(b){ return b.name; }).join(" · ") + " · " + num(TOTAL_Q) + " 题";
+  }catch(e){}
+  try{
+    await adminReq("GET", "/api/admin/me");
+    showDash();
+    loadStats();
+    loadUsers();
+    tmr = setInterval(function(){ if(!document.hidden){ loadStats(true); } }, 60000);
+  }catch(e){
+    showLogin();
+  }
+})();
+</script>
+</body>
+</html>

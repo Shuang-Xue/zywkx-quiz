@@ -1,0 +1,331 @@
+/* ---------- AI 增强解析（自带 OpenAI 兼容 API） ---------- */
+var AI_CFG_KEY = "zywkx_ai_cfg";
+/* 公共体验通道：未导入自己 API 的用户使用；接入信息对用户隐藏（界面/报错均不展示） */
+var AI_DEFAULT = (function(){
+  function d(s){ try{ return atob(s); }catch(e){ return ""; } }
+  return {
+    endpoint: d("aHR0cHM6Ly9hcGkuYWduZXMtYWkuY24vdjE="),
+    key: d("c2stTzVvc1R5TldBNFRCWlNpM0E0Y3UybldPa1ZOMUU2eEdLUVp5NjMwMFFIQ3dxQlcz"),
+    model: d("YWduZXMtMy4wLWZsYXNo")
+  };
+})();
+var AI_DAILY_FREE = 10;              // 公共体验通道：每人每天可生成的题数（重复生成也计 1 次）
+/* 兑换码规则表：每个码各自配置（以后新增兑换码只需在这里加一条，互不影响）
+ *   limit    : 兑换当日 AI 解析额度上限提升到多少题
+ *   weekdays : 仅这些星期可用（0=周日 … 6=周六；不填 / 空数组 = 不限）
+ *   cooldown : 同一码使用后的冷却毫秒数（0 = 不冷却；各码独立记录，总使用次数不限）
+ *   once     : true = 每位用户仅可兑换一次（永久记录，不可重复）
+ *   gamble   : { p, bonus } = 兑换后按概率 p 获得 bonus 次额外解析机会，否则什么也没有
+ * 具体规则不在界面写死说明，以兑换时的提示为准。 */
+var AI_REDEEM_CODES = {
+  "kfcv50": { limit: 50, weekdays: [4], cooldown: 24 * 3600 * 1000 },
+  "哦鲸鲸": { once: true, gamble: { p: 0.5, bonus: 10 } }
+};
+var WEEK_NAMES = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
+function redeemCfg(code){
+  return Object.prototype.hasOwnProperty.call(AI_REDEEM_CODES, code) ? AI_REDEEM_CODES[code] : null;
+}
+function weekdaysText(list){
+  return list.map(function(d){ return WEEK_NAMES[d] || ""; }).filter(Boolean).join("、");
+}
+
+/* ---------- 体验额度 / 兑换码状态（存在 st.ai，随账号同步） ---------- */
+function freshAiState(){
+  return { day: "", n: 0, boostDay: "", boostLimit: 0, bonus: 0, redeems: {} };
+}
+function normalizeAiState(raw){
+  var a = (raw && typeof raw === "object") ? raw : {};
+  var okDay = function(v){ return (typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v)) ? v : ""; };
+  var out = freshAiState();
+  out.day = okDay(a.day);
+  out.n = Math.max(0, Math.min(9999, Math.floor(Number(a.n) || 0)));
+  out.boostDay = okDay(a.boostDay);
+  var bl = Math.floor(Number(a.boostLimit) || 0);
+  out.boostLimit = (bl > 0 && bl <= 999) ? bl : 0;
+  // 额外解析机会（兑换码抽奖获得，不随每日重置）
+  out.bonus = Math.max(0, Math.min(9999, Math.floor(Number(a.bonus) || 0)));
+  if(a.redeems && typeof a.redeems === "object"){
+    Object.keys(a.redeems).forEach(function(k){
+      var key = String(k).toLowerCase().slice(0, 40), ts = Math.max(0, Number(a.redeems[k]) || 0);
+      if(key && ts) out.redeems[key] = ts;
+    });
+  }
+  // v2.4.0 旧字段迁移：lastRedeem 属于 kfcv50
+  if(!out.redeems.kfcv50 && Number(a.lastRedeem) > 0) out.redeems.kfcv50 = Math.max(0, Number(a.lastRedeem) || 0);
+  return out;
+}
+function aiRecord(){
+  if(!st) return freshAiState();
+  if(!st.ai || typeof st.ai !== "object") st.ai = freshAiState();
+  return st.ai;
+}
+function aiRedeems(){
+  var a = aiRecord();
+  if(!a.redeems || typeof a.redeems !== "object") a.redeems = {};
+  return a.redeems;
+}
+function aiQuotaInfo(tk){
+  var a = aiRecord();
+  tk = tk || todayKey();
+  if(a.day !== tk){ a.day = tk; a.n = 0; }
+  var used = Math.max(0, Number(a.n) || 0);
+  var limit = AI_DAILY_FREE;
+  if(a.boostDay === tk && Number(a.boostLimit) > limit) limit = Math.min(999, Number(a.boostLimit));
+  var bonus = Math.max(0, Math.floor(Number(a.bonus) || 0));
+  return { used: used, limit: limit, left: Math.max(0, limit - used), bonus: bonus,
+           totalLeft: Math.max(0, limit - used) + bonus, boosted: limit > AI_DAILY_FREE };
+}
+/* 消耗 1 次解析机会：优先扣当日额度，不够再扣额外机会。返回 "daily" / "bonus" / ""（已用尽） */
+function aiQuotaConsume(){
+  var q = aiQuotaInfo();
+  if(q.used < q.limit){
+    aiRecord().n = q.used + 1;
+    return "daily";
+  }
+  if(q.bonus > 0){
+    aiRecord().bonus = q.bonus - 1;
+    return "bonus";
+  }
+  return "";
+}
+function aiQuotaRefund(kind){
+  var a = aiRecord();
+  if(kind === "bonus"){
+    a.bonus = Math.max(0, (Number(a.bonus) || 0) + 1);
+    return;
+  }
+  if(a.day === todayKey() && Number(a.n) > 0) a.n = Number(a.n) - 1;
+}
+function redeemCooldownLeft(code, now){
+  var key = String(code || "").trim().toLowerCase();
+  var cfg = redeemCfg(key);
+  if(!cfg || !cfg.cooldown) return 0;
+  var last = Number(aiRedeems()[key]) || 0;
+  if(!last) return 0;
+  return Math.max(0, cfg.cooldown - ((now ? now.getTime() : Date.now()) - last));
+}
+function redeemCode(input, now){
+  now = now || new Date();
+  var code = String(input == null ? "" : input).trim().toLowerCase();
+  if(!code) return { ok: false, msg: "请输入兑换码" };
+  var cfg = redeemCfg(code);
+  if(!cfg) return { ok: false, msg: "兑换码无效" };
+  var rd = aiRedeems();
+  if(cfg.once && rd[code]) return { ok: false, msg: "每位用户仅可兑换一次，你已经兑换过啦" };
+  if(Array.isArray(cfg.weekdays) && cfg.weekdays.length && cfg.weekdays.indexOf(now.getDay()) < 0){
+    return { ok: false, msg: "该兑换码仅限" + weekdaysText(cfg.weekdays) + "使用" };
+  }
+  var left = redeemCooldownLeft(code, now);
+  if(left > 0){
+    var mins = Math.ceil(left / 60000);
+    return { ok: false, msg: "冷却中，还需 " + Math.floor(mins / 60) + " 小时 " + (mins % 60) + " 分钟" };
+  }
+  var a = aiRecord();
+  rd[code] = now.getTime();
+  var dayK = dateKey(now);
+  if(cfg.limit != null){
+    var prev = (a.boostDay === dayK) ? (Number(a.boostLimit) || 0) : 0;
+    var uplift = Math.max(prev, Math.floor(Number(cfg.limit) || 0), AI_DAILY_FREE);
+    a.boostDay = dayK;
+    a.boostLimit = Math.min(999, uplift);
+  }
+  if(cfg.gamble && typeof cfg.gamble === "object"){
+    // 概率奖励：命中得额外解析机会（不随每日重置），未命中什么也没有；兑换本身已消耗（once 码不可再试）
+    var hit = Math.random() < (Number(cfg.gamble.p) || 0);
+    var gain = hit ? Math.max(0, Math.floor(Number(cfg.gamble.bonus) || 0)) : 0;
+    if(gain > 0) a.bonus = Math.max(0, Math.min(9999, (Number(a.bonus) || 0) + gain));
+    return { ok: true, bonus: gain,
+      msg: gain > 0 ? ("恭喜！获得 " + gain + " 次 AI 解析机会")
+                    : "差一点点～这次什么也没有发生（该码每位用户仅可兑换一次）" };
+  }
+  return { ok: true, msg: "兑换成功：今日 AI 解析上限已提升至 " + a.boostLimit + " 题" };
+}
+function openQuotaModal(){
+  var m = document.getElementById("mQuota");
+  if(!m) return;
+  var q = aiQuotaInfo();
+  var d = document.getElementById("quotaDesc");
+  if(d) d.textContent = "今天的 AI 解析体验额度已用完（" + q.used + " / " + q.limit + " 题），明天会重置。"
+    + "想继续不限次数使用，可在「我的」填写自己的 API Key（只存本机，不随账号同步）。";
+  m.hidden = false;
+}
+function goOwnApi(){
+  var m = document.getElementById("mQuota");
+  if(m) m.hidden = true;
+  st.tab = "me"; save(); render();
+  setTimeout(function(){
+    var card = document.getElementById("meAiCard");
+    if(card && card.scrollIntoView){ try{ card.scrollIntoView({ behavior: "smooth", block: "center" }); }catch(e){} }
+    var ep = document.getElementById("aiEndpoint");
+    if(ep && ep.focus){ try{ ep.focus(); }catch(e){} }
+  }, 80);
+}
+var AI_PRESETS = [
+  ["DeepSeek", "https://api.deepseek.com/v1"],
+  ["通义千问", "https://dashscope.aliyuncs.com/compatible-mode/v1"],
+  ["Kimi", "https://api.moonshot.cn/v1"],
+  ["智谱 GLM", "https://open.bigmodel.cn/api/paas/v4"],
+  ["硅基流动", "https://api.siliconflow.cn/v1"],
+  ["OpenRouter", "https://openrouter.ai/api/v1"],
+  ["OpenAI", "https://api.openai.com/v1"],
+  ["火山方舟", "https://ark.cn-beijing.volces.com/api/v3"]
+];
+var aiCache = {};
+function aiCfg(){
+  try{
+    var c = JSON.parse(localStorage.getItem(AI_CFG_KEY) || "{}");
+    return {
+      endpoint: String(c.endpoint || "").replace(/\/+$/, ""),
+      key: String(c.key || ""),
+      model: String(c.model || "")
+    };
+  }catch(e){ return { endpoint: "", key: "", model: "" }; }
+}
+function setAiCfg(c){
+  try{ localStorage.setItem(AI_CFG_KEY, JSON.stringify(c)); }catch(e){}
+}
+var AI_OUT_KEY = "zywkx_ai_out";
+function aiOutGet(ck){
+  try{ var m = JSON.parse(localStorage.getItem(AI_OUT_KEY) || "{}"); return (typeof m[ck] === "string") ? m[ck] : ""; }
+  catch(e){ return ""; }
+}
+function aiOutSet(ck, text){
+  try{
+    var m = JSON.parse(localStorage.getItem(AI_OUT_KEY) || "{}");
+    m[ck] = text;
+    var keys = Object.keys(m);
+    if(keys.length > 200){ keys.slice(0, keys.length - 200).forEach(function(k){ delete m[k]; }); }
+    localStorage.setItem(AI_OUT_KEY, JSON.stringify(m));
+  }catch(e){}
+}
+function aiOutCount(){
+  try{ return Object.keys(JSON.parse(localStorage.getItem(AI_OUT_KEY) || "{}")).length; }catch(e){ return 0; }
+}
+function aiUsingOwn(){
+  var c = aiCfg();
+  return !!(c.endpoint && c.key && c.model);
+}
+function aiReady(){
+  if(OFFLINE) return aiUsingOwn();   // 离线版仅支持自备 API，不内置公共通道
+  return aiUsingOwn() || !!(AI_DEFAULT && AI_DEFAULT.endpoint && AI_DEFAULT.key && AI_DEFAULT.model);
+}
+function unescapeEx(s){
+  return String(s).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"');
+}
+function buildAiPrompt(q){
+  var opts = q.options.map(function(o, i){ return LETTERS[i] + "．" + o; }).join("\n");
+  var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
+  return "请为下面这道单选题写一段更详细的解析，帮助理解和记忆。\n\n"
+    + "题干：" + stem + "\n"
+    + "选项：\n" + opts + "\n"
+    + "正确答案：" + LETTERS[q.answer] + "．" + q.options[q.answer] + "\n"
+    + (q.ex ? "现有简析：" + unescapeEx(q.ex) + "\n" : "")
+    + "\n要求：\n"
+    + "1. 第一句点明考点归属（疾病、机制、诊断标准或治疗原则）；\n"
+    + "2. 说明正确答案为何成立；\n"
+    + "3. 指出其余选项错在哪里，同类可合并；\n"
+    + "4. 最后给一句易错点或记忆提示；\n"
+    + "5. 全文 200 至 350 字，纯中文，不使用 Markdown 符号与小标题。";
+}
+async function streamAI(cfg, q, out){
+  var res = await fetch(cfg.endpoint + "/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.key },
+    body: JSON.stringify({
+      model: cfg.model,
+      stream: true,
+      temperature: 0.3,
+      messages: [
+        { role: "system", content: "你是临床医学考试辅导老师，回答准确、简洁、只说中文。" },
+        { role: "user", content: buildAiPrompt(q) }
+      ]
+    })
+  });
+  if(!res.ok){
+    var msg = "";
+    try{ msg = (await res.text()).slice(0, 90); }catch(e){}
+    throw new Error("HTTP " + res.status + (msg ? "：" + msg : ""));
+  }
+  var reader = res.body.getReader();
+  var dec = new TextDecoder();
+  var buf = "", text = "";
+  out.textContent = "";
+  while(true){
+    var r = await reader.read();
+    if(r.done) break;
+    buf += dec.decode(r.value, { stream: true });
+    var lines = buf.split("\n");
+    buf = lines.pop();
+    for(var i = 0; i < lines.length; i++){
+      var line = lines[i].trim();
+      if(line.indexOf("data:") !== 0) continue;
+      var payload = line.slice(5).trim();
+      if(!payload || payload === "[DONE]") continue;
+      try{
+        var j = JSON.parse(payload);
+        var ch = j.choices && j.choices[0];
+        var delta = ch && (ch.delta || ch.message);
+        if(delta && delta.content){ text += delta.content; out.textContent = text; }
+      }catch(e){}
+    }
+  }
+  if(!text) out.textContent = "（模型没有返回内容，请检查模型名与端点）";
+  return text;
+}
+async function runAI(q, regen){
+  if(!q) return;
+  var out = document.getElementById("aiOut");
+  var btn = document.getElementById("btnAI");
+  if(!out || !btn) return;
+  if(!aiReady()){ toast("AI 解析暂不可用，请在「我的」配置自己的 API"); return; }
+  var ck = st.activeBank + ":" + q.id;
+  var useOwn = aiUsingOwn();
+  if(!regen){
+    // 已生成过（本机缓存）直接展示，不扣次数；再次点击「重新生成」才重新调用（重复生成也计 1 次）
+    var hit = aiCache[ck] || aiOutGet(ck);
+    if(hit){
+      aiCache[ck] = hit;
+      out.hidden = false; out.textContent = hit;
+      btn.textContent = "✨ 重新生成";
+      return;
+    }
+  }
+  var charged = "";
+  if(!useOwn){
+    var qi = aiQuotaInfo();
+    if(qi.used >= qi.limit && qi.bonus <= 0){ openQuotaModal(); return; }
+    charged = aiQuotaConsume();     // "daily" 当日额度 / "bonus" 额外解析机会
+    if(!charged){ openQuotaModal(); return; }
+    save();
+  }
+  out.hidden = false;
+  out.textContent = "正在生成…";
+  btn.disabled = true; btn.textContent = "生成中…";
+  try{
+    var cfg = useOwn ? aiCfg() : AI_DEFAULT;
+    var text = await streamAI(cfg, q, out);
+    if(!text) throw new Error("EMPTY_REPLY");
+    aiCache[ck] = text;
+    aiOutSet(ck, text);
+    if(charged){
+      var q2 = aiQuotaInfo();
+      toast(charged === "bonus" ? ("已使用 1 次额外解析机会，剩余 " + q2.bonus + " 次")
+                                : ("今日 AI 解析：已用 " + q2.used + " / " + q2.limit + " 题"));
+    }
+  }catch(e){
+    if(charged){ aiQuotaRefund(charged); save(); }
+    var detail;
+    if(useOwn){
+      var raw = (e && e.message === "EMPTY_REPLY")
+        ? "模型没有返回内容，请检查模型名与端点"
+        : esc(e && e.message ? e.message : "网络或跨域问题");
+      detail = "生成失败：" + raw + '<br>常见原因：端点不支持浏览器跨域、Key 无效、模型名不对。';
+    }else{
+      detail = "生成失败，请稍后重试；生成失败不扣次数。也可在「我的」填写自己的 API。";
+    }
+    out.innerHTML = '<span class="aierr">' + detail + '</span>';
+  }finally{
+    btn.disabled = false; btn.textContent = "✨ 重新生成";
+  }
+}
+
