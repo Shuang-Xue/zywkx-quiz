@@ -355,6 +355,19 @@ for _d in (site_dir, docs_dir):
         else:
             shutil.copyfile(_src, os.path.join(_d, _fn))
 
+# 管理后台 PWA 资源（仅 site/：admin.html 不进 GitHub Pages 的 docs/）
+ADMIN_PWA_FILES = ["admin-manifest.json", "admin-icon-192.png", "admin-icon-512.png"]
+for _fn in ADMIN_PWA_FILES:
+    _src = os.path.join(pwa_src, _fn)
+    if not os.path.exists(_src):
+        raise SystemExit("缺少管理后台 PWA 资源: " + _src)
+    if _fn.endswith(".json"):
+        _qs = ("?sharecode=" + SC) if SC else ""
+        _txt = open(_src, encoding="utf-8").read().replace("__Q__", _qs)
+        open(os.path.join(site_dir, _fn), "w", encoding="utf-8").write(_txt)
+    else:
+        shutil.copyfile(_src, os.path.join(site_dir, _fn))
+
 # 赞助开发者弹窗素材（懒加载：打开弹窗时才请求 sponsor/*.jpg，走 sharecode 查询参数）
 sponsor_src = os.path.join(ROOT, "assets", "sponsor")
 SPONSOR_FILES = ["wechat.jpg", "alipay.jpg", "mascot.jpg"]

@@ -7,6 +7,14 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="robots" content="noindex,nofollow">
+<meta name="theme-color" content="#b23a2e">
+<link rel="manifest" href="./admin-manifest.json">
+<link rel="icon" type="image/png" href="./admin-icon-192.png">
+<link rel="apple-touch-icon" href="./admin-icon-192.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="数据后台">
 <title>数据后台 · 医学题库</title>
 <style>
 :root{
@@ -136,6 +144,13 @@ footer.note{margin-top:14px;font-size:11px;color:#a29a8b;line-height:1.9}
 .acct-row input{flex:1;min-width:88px;height:36px;margin-bottom:0;font-size:12.5px;border-radius:8px;padding:0 9px}
 .acct-box .btn.primary{width:auto;height:36px;padding:0 14px;font-size:13px}
 .tblwrap.small{max-height:280px}
+
+/* PWA 轻提示 */
+.atoast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,10px);background:#2b241c;color:#fff;
+  font-size:12.5px;line-height:1.5;padding:9px 16px;border-radius:10px;box-shadow:0 8px 26px rgba(0,0,0,.22);
+  opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:99;max-width:82vw;text-align:center}
+.atoast.show{opacity:.96;transform:translate(-50%,0)}
+.tools .pill.warn[hidden]{display:none}
 </style>
 </head>
 <body>
@@ -164,7 +179,9 @@ footer.note{margin-top:14px;font-size:11px;color:#a29a8b;line-height:1.9}
       <div><h1>题库数据后台</h1><div class="sub" id="subtitle">题库 · 抽题练习</div></div>
     </div>
     <div class="tools">
+      <span class="pill warn" id="netPill" hidden>离线 · 数据可能不是最新</span>
       <span id="stamp">—</span>
+      <button class="btn ghost" id="btnInstall" type="button" hidden>安装到桌面</button>
       <button class="btn ghost" id="btnPwd">改密码</button>
       <button class="btn ghost" id="btnRefresh">刷新</button>
       <button class="btn ghost" id="btnOut">退出</button>
@@ -264,7 +281,8 @@ function fmtTime(s){
 async function adminReq(method, path, body){
   var opt = { method: method, credentials: "same-origin", headers: {} };
   if(body !== undefined){ opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
-  var res = await fetch(path, opt);
+  var res;
+  try{ res = await fetch(path, opt); }catch(e){ throw new Error("网络异常，请检查网络后重试"); }
   var data = null;
   try{ data = await res.json(); }catch(e){}
   if(!res.ok){
@@ -616,6 +634,62 @@ $("newPass").addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.p
 window.addEventListener("resize", function(){
   if(!$("dash").hidden && lastDaily) drawDaily(lastDaily);
 });
+
+/* ---------- PWA：安装到桌面 + 离线外壳缓存 ---------- */
+var toastTimer = null;
+function toast(msg){
+  var el = $("atoast");
+  if(!el){
+    el = document.createElement("div");
+    el.id = "atoast"; el.className = "atoast"; el.setAttribute("role", "status");
+    document.body.appendChild(el);
+  }
+  el.textContent = msg;
+  el.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(function(){ el.classList.remove("show"); }, 2200);
+}
+(function initPwa(){
+  // 断网提示：后台数据来自服务器，离线时明确提示
+  function syncNet(){ var p = $("netPill"); if(p) p.hidden = !!navigator.onLine; }
+  window.addEventListener("online", syncNet);
+  window.addEventListener("offline", syncNet);
+  syncNet();
+
+  // 安装提示：浏览器支持 beforeinstallprompt 时显示「安装到桌面」按钮
+  var deferredPrompt = null, btn = $("btnInstall"), standalone = false;
+  try{ standalone = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true; }catch(e){}
+  function refreshInstallBtn(){ if(btn) btn.hidden = !(deferredPrompt && !standalone); }
+  window.addEventListener("beforeinstallprompt", function(e){
+    e.preventDefault();
+    deferredPrompt = e;
+    refreshInstallBtn();
+  });
+  window.addEventListener("appinstalled", function(){
+    deferredPrompt = null;
+    refreshInstallBtn();
+    toast("已安装到桌面");
+  });
+  if(btn){
+    btn.addEventListener("click", async function(){
+      if(!deferredPrompt){ toast("可在浏览器菜单选「安装应用 / 添加到主屏幕」"); return; }
+      var p = deferredPrompt;
+      deferredPrompt = null;
+      refreshInstallBtn();
+      try{ p.prompt(); await p.userChoice; }catch(e){}
+    });
+  }
+
+  // Service Worker：只缓存页面外壳（admin.html 与图标），/api/* 接口不拦截
+  if("serviceWorker" in navigator){
+    var h = location.hostname;
+    if(location.protocol === "https:" || h === "localhost" || h === "127.0.0.1"){
+      window.addEventListener("load", function(){
+        navigator.serviceWorker.register("./sw.js", { scope: "./" }).catch(function(){});
+      });
+    }
+  }
+})();
 
 /* ---------- boot ---------- */
 (async function boot(){

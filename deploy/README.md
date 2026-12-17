@@ -1,5 +1,7 @@
 # 部署指南（backup-selfhost 分支）
 
+> 当前线上地址：<https://vmez5q7jz4bs.meoo.fun>（Meoo 项目 `zywkx-quiz`）
+
 ## 一、Meoo（秒悟）全栈部署（推荐，已购 Meoo 时用这个）
 
 本项目已接入 Meoo 的 Mise server 部署协议（根目录 `mise.toml`）：
@@ -40,8 +42,10 @@ meoo cloud pull-env   # 可选：拉取本地 .env（本地预览用，服务端
 meoo db migrate --name zywkx_init --sql "$(cat deploy/meoo_schema.sql)"
 ```
 
-> 建表语句在 `deploy/meoo_schema.sql`：`admins / users / sessions / quiz_state` 四张表，并开启 RLS。
+> 建表语句在 `deploy/meoo_schema.sql`：`admins / users / sessions / quiz_state` 四张表，开启 RLS，并包含进度保存函数 `save_quiz_state`（见 `deploy/meoo_state_fn.sql`）。
 > 服务端使用平台注入的 `SUPABASE_SERVICE_ROLE_KEY` 读写（绕过 RLS）；匿名 key 无法访问这些表。
+> 如果已用旧版脚本建过表，只需单独补一次函数迁移：
+> `meoo db migrate --name zywkx_state_fn --sql "$(cat deploy/meoo_state_fn.sql)"`
 
 ### 4. 部署
 
@@ -60,6 +64,12 @@ meoo deploy        # 自动构建 site/ -> 上传源码 -> 云端构建 -> 启�
 
 ### 5. 常见问题
 
+- **Meoo 网关会拦截所有 `/api/auth*` 路径**（统一返回纯文本 500 `Internal Server Error`，请求到不了应用）：因此用户认证接口全部放在 `/api/user/*`（login / me / logout / change-password），以后加接口也避开 `/api/auth` 前缀
+- **Meoo 云数据库的 REST 读有约 1–2 秒复制延迟**（写成功后立刻读可能读到旧数据/读不到）：
+  - 登录后立刻校验会话、管理员新增用户后用户立刻登录等场景，服务端在「查不到」时会短暂重试（`SupabaseStore.FRESH_DELAYS`，最多约 2.5 秒）
+  - 进度保存**不能**先读后写：改为调用数据库函数 `save_quiz_state`（`deploy/meoo_state_fn.sql`），在库内原子校验 `baseRev` 并把 `rev+1`，冲突时返回云端当前数据（409）
+  - 后台新增/导入账号后，前端先把新账号合并进列表，1.8s / 3.6s 后再拉取权威数据
+- `meoo deploy` 偶发 `ReadTimeout(3000) GET .../functions/...`：平台侧偶发超时，直接重试一次通常即可成功
 - `meoo deploy` 报 `MISE_ADAPTATION_REQUIRED`：确认在项目根目录执行、`mise.toml` 存在且包含 `[meoo.deploy]`
 - `/api/health` 里 `store` 是 `sqlite`：说明容器没拿到 `SUPABASE_SERVICE_ROLE_KEY`，先确认已执行 `meoo cloud enable` 且项目已绑定；若平台未自动注入，可在 Meoo 项目环境变量里配置该 key（只在服务端使用，绝不能放到前端）
 - `meoo db migrate` 报语法错误：把 `deploy/meoo_schema.sql` 按语句拆开分别执行，或把完整报错发我
