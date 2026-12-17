@@ -10,7 +10,7 @@
 
 ### 新增与重构
 
-- 新增 `server.py`（Python 标准库 + SQLite，无需第三方依赖）：托管 `site/` 静态站点，提供 `/api/auth/*`、`/api/state`、`/api/admin/*` 接口；账号密码使用 PBKDF2-SHA256 存储，会话用 HttpOnly Cookie。
+- 新增 `server.py`（Python 标准库 + SQLite，无需第三方依赖）：托管 `site/` 静态站点，提供 `/api/user/*`、`/api/state`、`/api/admin/*` 接口；账号密码使用 PBKDF2-SHA256 存储，会话用 HttpOnly Cookie。
 - 登录改为管理员发放的账号 + 密码；首次用初始密码登录后标记 `must_change_password`，前端弹窗提示到「我的 → 账号安全」更新密码，改密后其他设备会话失效。
 - 管理后台重构为自有 API：保留统计看板；新增「账号管理」——批量导入账号（`账号,初始密码,姓名`）、单个零散新增用户、账号列表与待改密状态；管理员改密走 `/api/admin/change-password`。
 - 前端 `app/src/10-cloud.js` 重写为 `fetch` 调用自建接口，移除 WorkBuddyCloud SDK 加载、手机验证码/微信登录与 `CFG` 平台配置；保留多端版本冲突确认逻辑。

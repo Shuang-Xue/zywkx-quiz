@@ -3113,7 +3113,7 @@ async function doLogin(){
   var btn = authEl("btnLogin");
   btn.disabled = true; btn.textContent = "登录中…";
   try{
-    var r = await apiReq("POST", "/api/auth/login", { username: u, password: p });
+    var r = await apiReq("POST", "/api/user/login", { username: u, password: p });
     if(!r || !r.user) throw new Error("登录失败");
     btn.disabled = false; btn.textContent = "登录";
     authEl("password").value = "";
@@ -3131,7 +3131,7 @@ async function doLogout(){
   if(!confirm("退出登录？进度已保存在服务器，下次登录可继续。")) return;
   clearTimeout(pushTimer); pushTimer = null;
   try{ await pushNow(true); }catch(e){}
-  try{ await apiReq("POST", "/api/auth/logout", {}); }catch(e){}
+  try{ await apiReq("POST", "/api/user/logout", {}); }catch(e){}
   currentUser = null;
   clearInterval(restTimer);
   showAuth();
@@ -3141,7 +3141,7 @@ async function doLogout(){
 
 async function restoreAuth(){
   try{
-    var r = await apiReq("GET", "/api/auth/me");
+    var r = await apiReq("GET", "/api/user/me");
     return (r && r.user) ? { user: r.user } : null;
   }catch(e){
     if(e && e.status === 401) return null;
@@ -3161,7 +3161,7 @@ async function submitUserPasswordChange(){
   var btn = authEl("btnPwdChange");
   if(btn){ btn.disabled = true; btn.textContent = "更新中…"; }
   try{
-    var r = await apiReq("POST", "/api/auth/change-password", { oldPassword: oldP, newPassword: newP });
+    var r = await apiReq("POST", "/api/user/change-password", { oldPassword: oldP, newPassword: newP });
     if(r && r.user) currentUser = shapeUser(r.user);
     else if(currentUser) currentUser.mustChangePassword = false;
     if(oldEl) oldEl.value = "";

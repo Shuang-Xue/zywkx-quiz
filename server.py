@@ -663,10 +663,9 @@ class AppHandler(SimpleHTTPRequestHandler):
             self.send_json({"ok": False, "error": e.message, "message": e.message}, e.status)
         except (BrokenPipeError, ConnectionResetError):
             pass
-        except Exception as e:
+        except Exception:
             traceback.print_exc()
-            msg = "服务器内部错误：" + str(e)[:300]
-            self.send_json({"ok": False, "error": msg, "message": msg}, 500)
+            self.send_json({"ok": False, "error": "服务器内部错误", "message": "服务器内部错误"}, 500)
 
     def route(self, method, path):
         store = self.store
@@ -674,7 +673,8 @@ class AppHandler(SimpleHTTPRequestHandler):
             return {"ok": True, "time": now_iso(), "store": store.name}
 
         # ---- 用户认证 ----
-        if method == "POST" and path == "/api/auth/login":
+        # 注意：Meoo 网关会拦截所有 /api/auth* 路径（返回 500），故用户认证接口放在 /api/user/* 下。
+        if method == "POST" and path == "/api/user/login":
             body = self.read_json()
             username = clean_username(body.get("username"))
             password = str(body.get("password") or "")
@@ -689,17 +689,17 @@ class AppHandler(SimpleHTTPRequestHandler):
             self.set_cookie(COOKIE_USER, token, SESSION_SECONDS)
             return {"ok": True, "user": user_public(row)}
 
-        if method == "GET" and path == "/api/auth/me":
+        if method == "GET" and path == "/api/user/me":
             return {"ok": True, "user": user_public(self.require_user())}
 
-        if method == "POST" and path == "/api/auth/logout":
+        if method == "POST" and path == "/api/user/logout":
             tok = self.cookie_token(COOKIE_USER)
             if tok:
                 store.delete_session(token_hash(tok))
             self.clear_cookie(COOKIE_USER)
             return {"ok": True}
 
-        if method == "POST" and path == "/api/auth/change-password":
+        if method == "POST" and path == "/api/user/change-password":
             row = self.require_user()
             body = self.read_json()
             oldp = str(body.get("oldPassword") or "")
