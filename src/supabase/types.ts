@@ -107,7 +107,21 @@ export type Database = {
       [_ in never]: never
     }
     Functions: {
-      [_ in never]: never
+      save_quiz_state: {
+        Args: {
+          p_owner_id: string
+          p_owner_name: string
+          p_state: string
+          p_base_rev: number
+          p_updated_at: string
+        }
+        Returns: {
+          ok: boolean
+          rev: number
+          state: string
+          updated_at: string
+        }[]
+      }
     }
     Enums: {
       [_ in never]: never

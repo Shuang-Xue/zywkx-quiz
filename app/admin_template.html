@@ -526,13 +526,32 @@ async function changePwd(){
 }
 
 /* ---------- accounts ---------- */
+var latestUsers = [], usersReloadTimers = [];
 async function loadUsers(){
   try{
     var r = await adminReq("GET", "/api/admin/users");
-    renderUsers(r.users || []);
+    latestUsers = r.users || [];
+    renderUsers(latestUsers);
   }catch(e){
     if(e.status === 401) showLogin();
   }
+}
+// 云端读有 1~2 秒复制延迟：新增/导入后先把新账号合并进列表，随后再拉取两次权威数据
+function mergeUsers(items){
+  if(!items || !items.length) return;
+  var seen = {}, now = new Date().toISOString(), out = [];
+  items.forEach(function(it){
+    var u = it && it.username; if(!u || seen[u]) return; seen[u] = 1;
+    out.push({ username: u, name: it.name || it.displayName || "", mustChangePassword: it.mustChangePassword !== false,
+               created_at: now, last_login_at: null, has_state: false, practiced: 0, answered: 0, updated_at: null });
+  });
+  latestUsers.forEach(function(u){ if(u && !seen[u.username]){ seen[u.username] = 1; out.push(u); } });
+  latestUsers = out;
+  renderUsers(latestUsers);
+}
+function reloadUsersSoon(){
+  usersReloadTimers.forEach(function(t){ clearTimeout(t); });
+  usersReloadTimers = [1800, 3600].map(function(ms){ return setTimeout(loadUsers, ms); });
 }
 function renderUsers(list){
   $("acctCount").textContent = list.length + " 个账号";
@@ -556,7 +575,7 @@ async function importUsers(){
     var r = await adminReq("POST", "/api/admin/users/import", { text: txt });
     var sp = r.summary || {};
     setMsg("importMsg", "新增 " + num(sp.added) + " · 跳过 " + num(sp.skipped) + " · 失败 " + num(sp.invalid), sp.added ? "ok" : (sp.invalid ? "warn" : ""));
-    if(sp.added){ $("importText").value = ""; loadUsers(); }
+    if(sp.added){ $("importText").value = ""; mergeUsers(r.added || []); reloadUsersSoon(); }
     if(sp.invalid && r.invalid && r.invalid.length){
       alert("以下行未导入：\n" + r.invalid.slice(0, 6).map(function(x){ return x.line + "：" + x.reason; }).join("\n"));
     }
@@ -575,7 +594,7 @@ async function addUser(){
     var r = await adminReq("POST", "/api/admin/users", { username: u, password: p, displayName: n });
     setMsg("addMsg", "已新增 " + r.user.username, "ok");
     $("newUser").value = ""; $("newPass").value = ""; $("newName").value = "";
-    loadUsers();
+    mergeUsers([r.user]); reloadUsersSoon();
   }catch(e){
     if(e.status === 401){ showLogin(); return; }
     setMsg("addMsg", e.message || "新增失败", "warn");

@@ -220,8 +220,15 @@ class SQLiteStore:
         self._run("UPDATE users SET last_login_at=? WHERE username=?", (ts, username))
 
     def update_user_password(self, username, password_hash):
-        self._run("UPDATE users SET password_hash=?, must_change_password=0 WHERE username=?",
-                  (password_hash, username))
+        conn = self._conn()
+        try:
+            conn.execute("UPDATE users SET password_hash=?, must_change_password=0 WHERE username=?",
+                         (password_hash, username))
+            conn.commit()
+            r = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+            return dict(r) if r else None
+        finally:
+            conn.close()
 
     def create_session(self, kind, username, thash, expires_at, created_at):
         self._run("INSERT INTO sessions(token_hash, kind, username, expires_at, created_at) VALUES (?,?,?,?,?)",
@@ -245,13 +252,32 @@ class SQLiteStore:
     def list_states(self):
         return self._all("SELECT * FROM quiz_state")
 
-    def insert_state(self, owner_id, owner_name, state_text, rev, updated_at):
-        self._run("INSERT INTO quiz_state(owner_id, owner_name, state, rev, updated_at) VALUES (?,?,?,?,?)",
-                  (owner_id, owner_name, state_text, rev, updated_at))
-
-    def update_state(self, owner_id, owner_name, state_text, rev, updated_at):
-        self._run("UPDATE quiz_state SET owner_name=?, state=?, rev=?, updated_at=? WHERE owner_id=?",
-                  (owner_name, state_text, rev, updated_at, owner_id))
+    def save_state(self, owner_id, owner_name, state_text, base_rev, updated_at):
+        """乐观并发：仅当云端版本号等于 base_rev（或尚无记录）时写入，并把版本号 +1。
+        返回 {"ok": True, "rev": 新版本} 或 {"ok": False, "rev": 云端版本, "state": 云端JSON, "updated_at": 时间}。"""
+        base_rev = max(0, int(base_rev or 0))
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cur = conn.execute("SELECT * FROM quiz_state WHERE owner_id=?", (owner_id,)).fetchone()
+            row = dict(cur) if cur else None
+            if row is None:
+                new_rev = 1
+                conn.execute("INSERT INTO quiz_state(owner_id, owner_name, state, rev, updated_at) VALUES (?,?,?,?,?)",
+                             (owner_id, owner_name, state_text, new_rev, updated_at))
+                conn.commit()
+                return {"ok": True, "rev": new_rev}
+            if base_rev == int(row.get("rev") or 0):
+                new_rev = base_rev + 1
+                conn.execute("UPDATE quiz_state SET owner_name=?, state=?, rev=?, updated_at=? WHERE owner_id=?",
+                             (owner_name, state_text, new_rev, updated_at, owner_id))
+                conn.commit()
+                return {"ok": True, "rev": new_rev}
+            conn.rollback()
+            return {"ok": False, "rev": int(row.get("rev") or 0), "state": row.get("state"),
+                    "updated_at": row.get("updated_at")}
+        finally:
+            conn.close()
 
 
 # ---------------- 存储后端：Supabase（Meoo 云 PostgreSQL） ----------------
@@ -303,11 +329,25 @@ class SupabaseStore:
         res = self._req("GET", table, params=p)
         return res if isinstance(res, list) else []
 
+    # Meoo 云数据库的 REST 读请求存在约 1–2 秒的复制延迟：刚写入的记录第一次读可能读不到。
+    # 对「刚写入就必须读到」的查询（登录查用户、校验会话），查不到时短暂重试。
+    FRESH_DELAYS = (0.2, 0.3, 0.45, 0.65, 0.9)
+
+    def _select_fresh(self, table, params=None):
+        res = []
+        for i in range(len(self.FRESH_DELAYS) + 1):
+            res = self._select(table, params)
+            if res or i >= len(self.FRESH_DELAYS):
+                return res
+            time.sleep(self.FRESH_DELAYS[i])
+        return res
+
     def _insert(self, table, row):
         self._req("POST", table, body=[row], prefer="return=minimal")
 
-    def _patch(self, table, params, patch):
-        self._req("PATCH", table, params=params, body=patch, prefer="return=minimal")
+    def _patch(self, table, params, patch, returning=False):
+        prefer = "return=representation" if returning else "return=minimal"
+        return self._req("PATCH", table, params=params, body=patch, prefer=prefer)
 
     def _delete(self, table, params):
         self._req("DELETE", table, params=params, prefer="return=minimal")
@@ -332,7 +372,7 @@ class SupabaseStore:
         self._patch("admins", {"username": "eq." + username}, {"password_hash": password_hash})
 
     def find_user(self, username):
-        rows = self._select("users", {"username": "eq." + username, "limit": "1"})
+        rows = self._select_fresh("users", {"username": "eq." + username, "limit": "1"})
         return rows[0] if rows else None
 
     def list_users(self):
@@ -348,15 +388,16 @@ class SupabaseStore:
         self._patch("users", {"username": "eq." + username}, {"last_login_at": ts})
 
     def update_user_password(self, username, password_hash):
-        self._patch("users", {"username": "eq." + username},
-                    {"password_hash": password_hash, "must_change_password": 0})
+        res = self._patch("users", {"username": "eq." + username},
+                          {"password_hash": password_hash, "must_change_password": 0}, returning=True)
+        return res[0] if isinstance(res, list) and res else None
 
     def create_session(self, kind, username, thash, expires_at, created_at):
         self._insert("sessions", {"token_hash": thash, "kind": kind, "username": username,
                                   "expires_at": int(expires_at), "created_at": created_at})
 
     def get_session(self, kind, thash):
-        rows = self._select("sessions", {"token_hash": "eq." + thash, "kind": "eq." + kind, "limit": "1"})
+        rows = self._select_fresh("sessions", {"token_hash": "eq." + thash, "kind": "eq." + kind, "limit": "1"})
         return rows[0] if rows else None
 
     def delete_session(self, thash):
@@ -375,13 +416,24 @@ class SupabaseStore:
     def list_states(self):
         return self._select("quiz_state")
 
-    def insert_state(self, owner_id, owner_name, state_text, rev, updated_at):
-        self._insert("quiz_state", {"owner_id": owner_id, "owner_name": owner_name, "state": state_text,
-                                    "rev": int(rev), "updated_at": updated_at})
-
-    def update_state(self, owner_id, owner_name, state_text, rev, updated_at):
-        self._patch("quiz_state", {"owner_id": "eq." + owner_id},
-                    {"owner_name": owner_name, "state": state_text, "rev": int(rev), "updated_at": updated_at})
+    def save_state(self, owner_id, owner_name, state_text, base_rev, updated_at):
+        """调用数据库函数 save_quiz_state 做原子条件更新（不依赖可能滞后的 REST 读）。"""
+        res = self._req("POST", "rpc/save_quiz_state", body={
+            "p_owner_id": owner_id, "p_owner_name": owner_name, "p_state": state_text,
+            "p_base_rev": max(0, int(base_rev or 0)), "p_updated_at": updated_at,
+        })
+        row = None
+        if isinstance(res, list) and res:
+            row = res[0]
+        elif isinstance(res, dict):
+            row = res
+        if not isinstance(row, dict) or "ok" not in row:
+            raise RuntimeError("Supabase RPC save_quiz_state 返回异常")
+        out = {"ok": bool(row.get("ok")), "rev": int(row.get("rev") or 0)}
+        if not out["ok"]:
+            out["state"] = row.get("state")
+            out["updated_at"] = row.get("updated_at")
+        return out
 
 
 def make_store(args):
@@ -590,7 +642,10 @@ class AppHandler(SimpleHTTPRequestHandler):
         return token
 
     def session_username(self, kind, cookie_name):
-        s = self.store.get_session(kind, token_hash(self.cookie_token(cookie_name)))
+        tok = self.cookie_token(cookie_name)
+        if not tok:
+            return None
+        s = self.store.get_session(kind, token_hash(tok))
         if not s or int(s.get("expires_at") or 0) <= int(time.time()):
             return None
         return s["username"]
@@ -710,9 +765,9 @@ class AppHandler(SimpleHTTPRequestHandler):
                 raise ApiError(400, "当前密码不正确")
             if oldp == newp:
                 raise ApiError(400, "新密码不能与当前密码相同")
-            store.update_user_password(row["username"], hash_password(newp))
+            updated = store.update_user_password(row["username"], hash_password(newp))
             store.delete_user_other_sessions(row["username"], token_hash(self.cookie_token(COOKIE_USER)))
-            return {"ok": True, "user": user_public(store.find_user(row["username"]))}
+            return {"ok": True, "user": user_public(updated or store.find_user(row["username"]))}
 
         # ---- 进度同步 ----
         if method == "GET" and path == "/api/state":
@@ -724,7 +779,10 @@ class AppHandler(SimpleHTTPRequestHandler):
                 state = json.loads(q.get("state") or "null")
             except Exception:
                 state = None
-            return {"ok": True, "state": state, "rev": int(q.get("rev") or 0), "updated_at": q.get("updated_at")}
+            rev = int(q.get("rev") or 0)
+            if isinstance(state, dict):
+                state["rev"] = rev  # 以数据库版本号为准
+            return {"ok": True, "state": state, "rev": rev, "updated_at": q.get("updated_at")}
 
         if method == "PUT" and path == "/api/state":
             row = self.require_user()
@@ -732,28 +790,32 @@ class AppHandler(SimpleHTTPRequestHandler):
             state = body.get("state")
             if not isinstance(state, dict):
                 raise ApiError(400, "进度数据格式不正确")
+            # baseRev：客户端本地所基于的云端版本号（首次上传为 0）。
+            # 服务器原子地校验 baseRev 并把版本号 +1，避免依赖存在复制延迟的读取。
+            raw_base = body.get("baseRev")
+            if raw_base is None:
+                raw_base = state.get("rev")
             try:
-                incoming_rev = max(0, int(state.get("rev") or 0))
+                base_rev = max(0, int(raw_base or 0))
             except Exception:
-                incoming_rev = 0
+                base_rev = 0
             owner_name = str(body.get("owner_name") or "")[:40]
-            cur = store.get_state(row["username"])
-            if cur and incoming_rev <= int(cur.get("rev") or 0):
+            ts = now_iso()
+            state["rev"] = base_rev + 1
+            text = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
+            res = store.save_state(row["username"], owner_name, text, base_rev, ts)
+            if not res.get("ok"):
+                cur_rev = int(res.get("rev") or 0)
                 try:
-                    cur_state = json.loads(cur.get("state") or "null")
+                    cur_state = json.loads(res.get("state") or "null")
                 except Exception:
                     cur_state = None
+                if isinstance(cur_state, dict):
+                    cur_state["rev"] = cur_rev
                 self.send_json({"ok": False, "error": "conflict", "message": "云端有更新",
-                                "state": cur_state, "rev": int(cur.get("rev") or 0)}, 409)
+                                "state": cur_state, "rev": cur_rev}, 409)
                 return None
-            state["rev"] = incoming_rev
-            text = json.dumps(state, ensure_ascii=False, separators=(",", ":"))
-            ts = now_iso()
-            if cur:
-                store.update_state(row["username"], owner_name, text, incoming_rev, ts)
-            else:
-                store.insert_state(row["username"], owner_name, text, incoming_rev, ts)
-            return {"ok": True, "rev": incoming_rev, "updated_at": ts}
+            return {"ok": True, "rev": int(res.get("rev") or (base_rev + 1)), "updated_at": ts}
 
         # ---- 管理员认证 ----
         if method == "POST" and path == "/api/admin/login":

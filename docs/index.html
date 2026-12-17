@@ -2906,51 +2906,36 @@ async function pushNow(silent, force){
   clearTimeout(pushTimer); pushTimer = null;
   setSync("saving");
   var nick = (st.nickname && st.nickname.trim()) ? st.nickname.trim() : "";
-  var payload = { state: serializeState(), owner_name: nick || currentUser.name || null };
+  // baseRev = 本地进度所基于的云端版本号；服务器原子校验并 +1，不依赖可能滞后的读取
+  var payload = { state: serializeState(), owner_name: nick || currentUser.name || null, baseRev: Number(st.rev) || 0 };
   try{
-    var cur = await apiReq("GET", "/api/state");
-    var row = (cur && cur.state) ? { state: cur.state } : null;
-    var remoteRev = (row && Number(row.state.rev)) || 0;
-    // 上传前复查：服务器版本比本地基数新 → 另一台设备推过，必须用户拍板
-    if(row && !force && remoteRev > (Number(st.rev) || 0)){
-      if(silent){
-        setSync("error", "云端有更新");
-        return;
-      }
-      var useLocal = false;
-      try{
-        useLocal = confirm("云端有另一台设备的更新。\n\n确定：用本地进度覆盖云端\n取消：放弃上传，改用云端进度");
-      }catch(e){ useLocal = false; }
-      if(!useLocal){
-        applyRemoteState(row.state);
-        return;
-      }
-    }
-    payload.state.rev = remoteRev + 1;
     var saved = false;
     try{
       var out = await apiReq("PUT", "/api/state", payload);
-      st.rev = Number(out && out.rev) || payload.state.rev;
+      st.rev = Number(out && out.rev) || (payload.baseRev + 1);
       saved = true;
     }catch(e){
       if(e.status === 409 && e.data && e.data.state){
-        if(silent){
+        var remote = e.data.state;
+        if(silent && !force){
           setSync("error", "云端有更新");
           return;
         }
-        var useLocal2 = false;
-        try{
-          useLocal2 = confirm("云端刚刚被另一台设备更新。\n\n确定：用本地进度覆盖云端\n取消：采用云端进度");
-        }catch(e2){ useLocal2 = false; }
-        if(!useLocal2){
-          applyRemoteState(e.data.state);
-          return;
+        if(!force){
+          var useLocal = false;
+          try{
+            useLocal = confirm("云端有另一台设备的更新。\n\n确定：用本地进度覆盖云端\n取消：采用云端进度");
+          }catch(e2){ useLocal = false; }
+          if(!useLocal){
+            applyRemoteState(remote);
+            return;
+          }
         }
-        var again = await apiReq("GET", "/api/state");
-        var rv = (again && again.state && Number(again.state.rev)) || 0;
-        payload.state.rev = rv + 1;
+        // 以冲突响应里的云端版本号为新基数直接覆盖
+        payload.baseRev = Number(e.data.rev) || Number(remote.rev) || 0;
+        payload.state = serializeState();
         var out2 = await apiReq("PUT", "/api/state", payload);
-        st.rev = Number(out2 && out2.rev) || payload.state.rev;
+        st.rev = Number(out2 && out2.rev) || (payload.baseRev + 1);
         saved = true;
       }else{
         throw e;
