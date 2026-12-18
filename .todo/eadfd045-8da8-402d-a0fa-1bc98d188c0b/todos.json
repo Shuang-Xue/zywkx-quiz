@@ -1,0 +1,44 @@
+[
+  {
+    "id": "1",
+    "status": "completed",
+    "content": "解压源码并读 AGENTS.md，跑通 build/smoke 基线",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "2",
+    "status": "completed",
+    "content": "实现功能1：极速模式下答对自动下一题 + 我的页开关",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "3",
+    "status": "completed",
+    "content": "实现功能2：我的页重置题库进度（支持分库全部/单个）",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "4",
+    "status": "completed",
+    "content": "补自检用例、升版本与更新公告",
+    "priority": "medium",
+    "skills": []
+  },
+  {
+    "id": "5",
+    "status": "completed",
+    "content": "跑 build + smoke 验证，更新 AGENTS.md / CHANGELOG.md",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "6",
+    "status": "completed",
+    "content": "启动预览核对页面渲染",
+    "priority": "medium",
+    "skills": []
+  }
+]

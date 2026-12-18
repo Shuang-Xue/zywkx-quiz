@@ -136,6 +136,7 @@ function newRound(){
   st.nickname = keepNick;
   st.settings = keepSet;
   st.tab = "practice";
+  clearHist();
   save();
   serveNext();
 }
@@ -156,6 +157,7 @@ async function switchBank(id){
   if(!st.banks[id]) st.banks[id] = freshBankState();
   BANK_FIELDS.forEach(function(k){ st[k] = st.banks[id][k]; });
   if(st.tab === "banks") st.tab = "practice";
+  clearHist();                            // 跨题库的快照指向别的题号，不能留
   // 数据是后加载的：若队列为空且无历史，则补一份（跳过缺图题）
   if((!st.queue || !st.queue.length) && !(st.used && st.used.length)){
     st.queue = shuffle(QS.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; }));
@@ -199,11 +201,61 @@ function resetBankProgress(id){
   fresh.tab = isActive ? st.tab : "banks";
   if(!st.banks) st.banks = {};
   st.banks[id] = fresh;
-  if(isActive) BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; });
+  if(isActive){ BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; }); clearHist(); }
   return fresh.queue.length;
+}
+/* ---------- 上一题回看（内存缓存，最多回退 5 题） ---------- */
+var HIST_MAX = 5;
+var histBack = [];      // 已离开题目的快照（含当时的作答状态），栈底最旧
+var histFwd = [];       // 「上一题」回退后留下的快照，供「回到最新」回放
+function snapNow(){
+  if(!st || st.cur == null) return null;
+  return { id: st.cur, picked: st.picked, revealed: st.revealed, passed: st.passed };
+}
+function trimHist(){
+  while(histBack.length > HIST_MAX) histBack.shift();
+  while(histFwd.length > HIST_MAX) histFwd.shift();
+}
+function clearHist(){
+  histBack = []; histFwd = [];
+}
+function pushHist(sn){
+  if(!sn) return;
+  var last = histBack[histBack.length - 1];
+  if(last && last.id === sn.id) return;   // 同一题不重复入栈
+  histBack.push(sn);
+  trimHist();
+}
+function applySnap(sn){
+  clearAutoNext();
+  st.cur = sn.id;
+  st.picked = (typeof sn.picked === "number") ? sn.picked : null;
+  st.revealed = !!sn.revealed;
+  st.passed = !!sn.passed;
+  padSel = 0;
+  save(); render();
+  if(padRAF) padHighlight();
+}
+/* 回看只读缓存里的快照：不改已练题数、正确率与错题本 */
+function goBack(){
+  if(!histBack.length || st.cur == null) return false;
+  var here = snapNow();
+  var sn = histBack.pop();
+  histFwd.push(here); trimHist();
+  applySnap(sn);
+  return true;
+}
+function goForward(){
+  if(!histFwd.length || st.cur == null) return false;
+  var here = snapNow();
+  var sn = histFwd.pop();
+  pushHist(here);
+  applySnap(sn);
+  return true;
 }
 function serveNext(){
   clearAutoNext();
+  pushHist(snapNow());          // 离开本题前把快照存进回看缓存
   st.picked = null; st.revealed = false; st.passed = false;
   padSel = 0;
   if(st.review){
@@ -304,11 +356,13 @@ function startReview(){
   if(!ids.length){ toast("错题本是空的"); return; }
   st.review = {queue: shuffle(ids), total: ids.length, kind: "wrong"};
   st.tab = "practice";
+  clearHist();
   serveNext();
 }
 function reviewOne(id, kind){
   if(!byId.has(id)) return;
   st.review = {queue:[id], total:1, kind: kind || "wrong", single: true};
   st.tab = "practice";
+  clearHist();
   serveNext();
 }

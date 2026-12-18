@@ -30,6 +30,7 @@ function startTopic(topic){
   if(!ids.length){ toast("这个板块暂时没有题目"); return; }
   st.review = {queue: shuffle(ids), total: ids.length, kind: "topic", label: topic, done: 0};
   st.tab = "practice";
+  clearHist();
   save(); serveNext();
 }
 function quitReview(){

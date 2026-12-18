@@ -11,7 +11,11 @@ function bindQuestion(){
   var p = document.getElementById("btnPass");
   if(p) p.addEventListener("click", pass);
   var n = document.getElementById("btnNext");
-  if(n) n.addEventListener("click", serveNext);
+  if(n) n.addEventListener("click", function(){ if(histFwd.length) goForward(); else serveNext(); });
+  var bk = document.getElementById("btnBack");
+  if(bk) bk.addEventListener("click", goBack);
+  var fw = document.getElementById("btnFwd");
+  if(fw) fw.addEventListener("click", goForward);
   var qq = document.getElementById("btnQuit");
   if(qq) qq.addEventListener("click", quitReview);
   var rp = document.getElementById("btnReport");
@@ -80,6 +84,9 @@ document.addEventListener("keydown", function(e){
   if(document.querySelector(".modal:not([hidden])")) return;
   if(e.metaKey || e.ctrlKey || e.altKey) return;
   if(st.tab !== "practice" || st.cur == null) return;
+  // 上一题回看：← 回退（最多 5 题），→ 回到最新
+  if(e.key === "ArrowLeft"){ e.preventDefault(); goBack(); return; }
+  if(e.key === "ArrowRight" && histFwd.length){ e.preventDefault(); goForward(); return; }
   var k = e.key.toUpperCase();
   if(!st.revealed){
     var idx = LETTERS.indexOf(k);

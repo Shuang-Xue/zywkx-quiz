@@ -84,6 +84,7 @@ function questionHTML(){
   meta += '<span class="pill">题库 ' + q.no + '</span>';
   meta += '<span class="pill combo' + (st.combo ? '' : ' dim') + '">连对 ' + (Number(st.combo) || 0) + ' 题</span>';
   if(st.settings && st.settings.instant) meta += '<span class="pill fast">极速</span>';
+  if(histFwd.length) meta += '<span class="pill hot">回看中</span>';
   if(q.fimg) meta += '<span class="pill fig">⚠ 缺图</span>';
   meta += '<button class="linkbtn" id="btnReport" type="button">报错</button>';
   var _mk = !!(st.marks && st.marks[q.id]);
@@ -118,7 +119,11 @@ function questionHTML(){
 
   var actions = "";
   var fast = !!(st.settings && st.settings.instant);
+  // 上一题回看：快照来自内存缓存，最多回退 5 题
+  var backBtn = '<button class="btn ghost" id="btnBack" type="button"' + (histBack.length ? "" : " disabled") + '>上一题<span class="kbd">←</span></button>';
+  var fwdBtn = histFwd.length ? '<button class="btn ghost" id="btnFwd" type="button">回到最新</button>' : '';
   if(!st.revealed){
+    actions += backBtn;
     if(fast){
       actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交'
                + ((st.settings && st.settings.autoNext) ? '；答对后自动进入下一题' : '')
@@ -127,12 +132,14 @@ function questionHTML(){
       actions += '<button class="btn primary" id="btnSubmit"' + (st.picked == null ? " disabled" : "") + '>提交作答<span class="kbd">Enter</span></button>';
     }
     actions += '<button class="btn ghost" id="btnPass">不会，直接看答案<span class="kbd">N</span></button>';
+    actions += fwdBtn;
     if(st.review){
       actions += '<button class="btn ghost" id="btnQuit" type="button">退出'
                + (st.review.kind === "topic" ? "专项" : st.review.kind === "single" ? "单题" : st.review.kind === "marked" ? "收藏" : "重练") + '</button>';
     }
   }else{
-    actions += '<button class="btn primary" id="btnNext">下一题<span class="kbd">Enter</span></button>';
+    actions += backBtn;
+    actions += '<button class="btn primary" id="btnNext">' + (histFwd.length ? "回到最新" : "下一题") + '<span class="kbd">Enter</span></button>';
     if(st.review){
       actions += '<button class="btn ghost" id="btnQuit" type="button">退出'
                + (st.review.kind === "topic" ? "专项" : st.review.kind === "single" ? "单题" : st.review.kind === "marked" ? "收藏" : "重练") + '</button>';

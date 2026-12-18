@@ -730,7 +730,7 @@ canvas#radar{width:100%;max-width:340px;height:300px;flex:1 1 250px}
   <main id="view"></main>
 
   <footer class="tip">
-    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.1.0</span><br>
+    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.2.0</span><br>
     键盘：<b>A–E</b> 选项 · <b>Enter</b> 提交 / 下一题 · <b>N</b> 不会<br>
     <button class="linkbtn" id="btnFeedback" type="button">联系开发者 · 反馈问题</button>
   </footer>
@@ -1164,6 +1164,7 @@ function newRound(){
   st.nickname = keepNick;
   st.settings = keepSet;
   st.tab = "practice";
+  clearHist();
   save();
   serveNext();
 }
@@ -1184,6 +1185,7 @@ async function switchBank(id){
   if(!st.banks[id]) st.banks[id] = freshBankState();
   BANK_FIELDS.forEach(function(k){ st[k] = st.banks[id][k]; });
   if(st.tab === "banks") st.tab = "practice";
+  clearHist();                            // 跨题库的快照指向别的题号，不能留
   // 数据是后加载的：若队列为空且无历史，则补一份（跳过缺图题）
   if((!st.queue || !st.queue.length) && !(st.used && st.used.length)){
     st.queue = shuffle(QS.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; }));
@@ -1227,11 +1229,61 @@ function resetBankProgress(id){
   fresh.tab = isActive ? st.tab : "banks";
   if(!st.banks) st.banks = {};
   st.banks[id] = fresh;
-  if(isActive) BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; });
+  if(isActive){ BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; }); clearHist(); }
   return fresh.queue.length;
+}
+/* ---------- 上一题回看（内存缓存，最多回退 5 题） ---------- */
+var HIST_MAX = 5;
+var histBack = [];      // 已离开题目的快照（含当时的作答状态），栈底最旧
+var histFwd = [];       // 「上一题」回退后留下的快照，供「回到最新」回放
+function snapNow(){
+  if(!st || st.cur == null) return null;
+  return { id: st.cur, picked: st.picked, revealed: st.revealed, passed: st.passed };
+}
+function trimHist(){
+  while(histBack.length > HIST_MAX) histBack.shift();
+  while(histFwd.length > HIST_MAX) histFwd.shift();
+}
+function clearHist(){
+  histBack = []; histFwd = [];
+}
+function pushHist(sn){
+  if(!sn) return;
+  var last = histBack[histBack.length - 1];
+  if(last && last.id === sn.id) return;   // 同一题不重复入栈
+  histBack.push(sn);
+  trimHist();
+}
+function applySnap(sn){
+  clearAutoNext();
+  st.cur = sn.id;
+  st.picked = (typeof sn.picked === "number") ? sn.picked : null;
+  st.revealed = !!sn.revealed;
+  st.passed = !!sn.passed;
+  padSel = 0;
+  save(); render();
+  if(padRAF) padHighlight();
+}
+/* 回看只读缓存里的快照：不改已练题数、正确率与错题本 */
+function goBack(){
+  if(!histBack.length || st.cur == null) return false;
+  var here = snapNow();
+  var sn = histBack.pop();
+  histFwd.push(here); trimHist();
+  applySnap(sn);
+  return true;
+}
+function goForward(){
+  if(!histFwd.length || st.cur == null) return false;
+  var here = snapNow();
+  var sn = histFwd.pop();
+  pushHist(here);
+  applySnap(sn);
+  return true;
 }
 function serveNext(){
   clearAutoNext();
+  pushHist(snapNow());          // 离开本题前把快照存进回看缓存
   st.picked = null; st.revealed = false; st.passed = false;
   padSel = 0;
   if(st.review){
@@ -1332,12 +1384,14 @@ function startReview(){
   if(!ids.length){ toast("错题本是空的"); return; }
   st.review = {queue: shuffle(ids), total: ids.length, kind: "wrong"};
   st.tab = "practice";
+  clearHist();
   serveNext();
 }
 function reviewOne(id, kind){
   if(!byId.has(id)) return;
   st.review = {queue:[id], total:1, kind: kind || "wrong", single: true};
   st.tab = "practice";
+  clearHist();
   serveNext();
 }
 /* ---------- 题库检索 ---------- */
@@ -2032,6 +2086,7 @@ function startTopic(topic){
   if(!ids.length){ toast("这个板块暂时没有题目"); return; }
   st.review = {queue: shuffle(ids), total: ids.length, kind: "topic", label: topic, done: 0};
   st.tab = "practice";
+  clearHist();
   save(); serveNext();
 }
 function quitReview(){
@@ -2149,6 +2204,7 @@ function questionHTML(){
   meta += '<span class="pill">题库 ' + q.no + '</span>';
   meta += '<span class="pill combo' + (st.combo ? '' : ' dim') + '">连对 ' + (Number(st.combo) || 0) + ' 题</span>';
   if(st.settings && st.settings.instant) meta += '<span class="pill fast">极速</span>';
+  if(histFwd.length) meta += '<span class="pill hot">回看中</span>';
   if(q.fimg) meta += '<span class="pill fig">⚠ 缺图</span>';
   meta += '<button class="linkbtn" id="btnReport" type="button">报错</button>';
   var _mk = !!(st.marks && st.marks[q.id]);
@@ -2183,7 +2239,11 @@ function questionHTML(){
 
   var actions = "";
   var fast = !!(st.settings && st.settings.instant);
+  // 上一题回看：快照来自内存缓存，最多回退 5 题
+  var backBtn = '<button class="btn ghost" id="btnBack" type="button"' + (histBack.length ? "" : " disabled") + '>上一题<span class="kbd">←</span></button>';
+  var fwdBtn = histFwd.length ? '<button class="btn ghost" id="btnFwd" type="button">回到最新</button>' : '';
   if(!st.revealed){
+    actions += backBtn;
     if(fast){
       actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交'
                + ((st.settings && st.settings.autoNext) ? '；答对后自动进入下一题' : '')
@@ -2192,12 +2252,14 @@ function questionHTML(){
       actions += '<button class="btn primary" id="btnSubmit"' + (st.picked == null ? " disabled" : "") + '>提交作答<span class="kbd">Enter</span></button>';
     }
     actions += '<button class="btn ghost" id="btnPass">不会，直接看答案<span class="kbd">N</span></button>';
+    actions += fwdBtn;
     if(st.review){
       actions += '<button class="btn ghost" id="btnQuit" type="button">退出'
                + (st.review.kind === "topic" ? "专项" : st.review.kind === "single" ? "单题" : st.review.kind === "marked" ? "收藏" : "重练") + '</button>';
     }
   }else{
-    actions += '<button class="btn primary" id="btnNext">下一题<span class="kbd">Enter</span></button>';
+    actions += backBtn;
+    actions += '<button class="btn primary" id="btnNext">' + (histFwd.length ? "回到最新" : "下一题") + '<span class="kbd">Enter</span></button>';
     if(st.review){
       actions += '<button class="btn ghost" id="btnQuit" type="button">退出'
                + (st.review.kind === "topic" ? "专项" : st.review.kind === "single" ? "单题" : st.review.kind === "marked" ? "收藏" : "重练") + '</button>';
@@ -2440,6 +2502,7 @@ function startMarked(){
   if(!ids.length){ toast("还没有收藏的题目"); return; }
   st.review = { queue: shuffle(ids), total: ids.length, kind: "marked" };
   st.tab = "practice";
+  clearHist();
   serveNext();
   save(); render();
 }
@@ -2642,7 +2705,11 @@ function bindQuestion(){
   var p = document.getElementById("btnPass");
   if(p) p.addEventListener("click", pass);
   var n = document.getElementById("btnNext");
-  if(n) n.addEventListener("click", serveNext);
+  if(n) n.addEventListener("click", function(){ if(histFwd.length) goForward(); else serveNext(); });
+  var bk = document.getElementById("btnBack");
+  if(bk) bk.addEventListener("click", goBack);
+  var fw = document.getElementById("btnFwd");
+  if(fw) fw.addEventListener("click", goForward);
   var qq = document.getElementById("btnQuit");
   if(qq) qq.addEventListener("click", quitReview);
   var rp = document.getElementById("btnReport");
@@ -2711,6 +2778,9 @@ document.addEventListener("keydown", function(e){
   if(document.querySelector(".modal:not([hidden])")) return;
   if(e.metaKey || e.ctrlKey || e.altKey) return;
   if(st.tab !== "practice" || st.cur == null) return;
+  // 上一题回看：← 回退（最多 5 题），→ 回到最新
+  if(e.key === "ArrowLeft"){ e.preventDefault(); goBack(); return; }
+  if(e.key === "ArrowRight" && histFwd.length){ e.preventDefault(); goForward(); return; }
   var k = e.key.toUpperCase();
   if(!st.revealed){
     var idx = LETTERS.indexOf(k);
@@ -3591,8 +3661,8 @@ async function sendFeedback(){
 }
 
 /* ---------- v1.0：版本标记与更新公告 ---------- */
-var VER = "3.1.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
-var UPDATE_NOTICE = {"version":"3.1.0","title":"极速模式可自动跳题，进度可单独重置","sub":"两个与刷题效率相关的更新：","items":["「我的 → 学习设置」新增「答对自动下一题」开关：仅在极速模式下生效，答对后自动进入下一题，答错与「不会」仍停在本题看解析","「我的」新增「重置题库进度」：选择题库后可清空已练题数、正确率与错题本；有分库的题库可在下拉里只重置某一个分库","重置只清练习进度，收藏、打卡日历与累计数据都会保留"]};                // 公告内容单一来源 app/notice.json（构建注入）
+var VER = "3.2.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
+var UPDATE_NOTICE = {"version":"3.2.0","title":"刷题时可以回退看上一题了","sub":"这次更新：","items":["答题页新增「上一题」按钮，最多回退 5 题查看，回到原题会恢复当时的作答与判分","回退后可用「回到最新」或 → 键回到当前题；← 键也可以直接回退","回看读的是本地缓存，不会重复计题数、不改正确率、不动错题本；换题库或重置进度时回看记录自动清空"]};                // 公告内容单一来源 app/notice.json（构建注入）
 function needUpdateNotice(){
   try{ return localStorage.getItem(VER_KEY) !== VER; }catch(e){ return true; }
 }
@@ -4713,6 +4783,40 @@ function runSelfTest(){
     ok(document.querySelectorAll("#view .opt.sel").length === 0, "未作答时不出现选中态");
     padRAF = 0;
     setGamepadPref(false);
+    // 19) 上一题回看：读内存缓存，恢复作答状态且不改已练题数/统计
+    clearHist();
+    st = freshState();
+    QS = _fake; TOTAL = _fake.length;
+    byId = new Map(_fake.map(function(q){ return [q.id, q]; }));
+    st.settings = normalizeSettings({ instant: false, autoNext: false });
+    st.tab = "practice";
+    st.queue = [990002, 990001];
+    serveNext();
+    var _rb1 = st.cur, _rq1 = byId.get(_rb1);
+    pick(_rq1.answer); submit();
+    serveNext();
+    var _usedN = st.used.length, _ansN = st.stats.answered;
+    var _rb2 = st.cur;
+    ok(_rb2 !== _rb1, "回看：已换到下一题", String(_rb2));
+    ok(goBack() === true && st.cur === _rb1, "回看：上一题回到刚才那道");
+    ok(st.revealed === true && st.picked === _rq1.answer, "回看：恢复当时的作答与判分");
+    ok(st.used.length === _usedN && st.stats.answered === _ansN, "回看：不改已练题数与作答统计");
+    ok(goForward() === true && st.cur === _rb2, "回看：可回到最新一题");
+    // 20) 回看缓存最多 5 题
+    clearHist();
+    st = freshState();
+    QS = _fake; TOTAL = _fake.length;
+    byId = new Map(_fake.map(function(q){ return [q.id, q]; }));
+    st.settings = normalizeSettings({ instant: false, autoNext: false });
+    st.tab = "practice";
+    st.queue = [990001, 990002, 990003, 990001, 990002, 990003, 990001, 990002];
+    for(var _ri = 0; _ri < 8; _ri++) serveNext();
+    ok(histBack.length === HIST_MAX, "回看缓存只保留 5 条", "len=" + histBack.length);
+    var _nBack = 0;
+    for(var _rj = 0; _rj < 7; _rj++){ if(goBack()) _nBack++; }
+    ok(_nBack === HIST_MAX, "回看最多回退 5 题", "n=" + _nBack);
+    ok(document.getElementById("btnBack") != null, "答题页渲染出「上一题」按钮");
+    clearHist();
     QS = _qs0; TOTAL = _total0; byId = _byId0;
   }catch(e){
     results.push({ ok: false, name: "未捕获异常: " + (e && e.message ? e.message : e), detail: "" });

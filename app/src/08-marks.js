@@ -96,6 +96,7 @@ function startMarked(){
   if(!ids.length){ toast("还没有收藏的题目"); return; }
   st.review = { queue: shuffle(ids), total: ids.length, kind: "marked" };
   st.tab = "practice";
+  clearHist();
   serveNext();
   save(); render();
 }

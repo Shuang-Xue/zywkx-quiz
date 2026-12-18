@@ -507,6 +507,40 @@ function runSelfTest(){
     ok(document.querySelectorAll("#view .opt.sel").length === 0, "未作答时不出现选中态");
     padRAF = 0;
     setGamepadPref(false);
+    // 19) 上一题回看：读内存缓存，恢复作答状态且不改已练题数/统计
+    clearHist();
+    st = freshState();
+    QS = _fake; TOTAL = _fake.length;
+    byId = new Map(_fake.map(function(q){ return [q.id, q]; }));
+    st.settings = normalizeSettings({ instant: false, autoNext: false });
+    st.tab = "practice";
+    st.queue = [990002, 990001];
+    serveNext();
+    var _rb1 = st.cur, _rq1 = byId.get(_rb1);
+    pick(_rq1.answer); submit();
+    serveNext();
+    var _usedN = st.used.length, _ansN = st.stats.answered;
+    var _rb2 = st.cur;
+    ok(_rb2 !== _rb1, "回看：已换到下一题", String(_rb2));
+    ok(goBack() === true && st.cur === _rb1, "回看：上一题回到刚才那道");
+    ok(st.revealed === true && st.picked === _rq1.answer, "回看：恢复当时的作答与判分");
+    ok(st.used.length === _usedN && st.stats.answered === _ansN, "回看：不改已练题数与作答统计");
+    ok(goForward() === true && st.cur === _rb2, "回看：可回到最新一题");
+    // 20) 回看缓存最多 5 题
+    clearHist();
+    st = freshState();
+    QS = _fake; TOTAL = _fake.length;
+    byId = new Map(_fake.map(function(q){ return [q.id, q]; }));
+    st.settings = normalizeSettings({ instant: false, autoNext: false });
+    st.tab = "practice";
+    st.queue = [990001, 990002, 990003, 990001, 990002, 990003, 990001, 990002];
+    for(var _ri = 0; _ri < 8; _ri++) serveNext();
+    ok(histBack.length === HIST_MAX, "回看缓存只保留 5 条", "len=" + histBack.length);
+    var _nBack = 0;
+    for(var _rj = 0; _rj < 7; _rj++){ if(goBack()) _nBack++; }
+    ok(_nBack === HIST_MAX, "回看最多回退 5 题", "n=" + _nBack);
+    ok(document.getElementById("btnBack") != null, "答题页渲染出「上一题」按钮");
+    clearHist();
     QS = _qs0; TOTAL = _total0; byId = _byId0;
   }catch(e){
     results.push({ ok: false, name: "未捕获异常: " + (e && e.message ? e.message : e), detail: "" });
