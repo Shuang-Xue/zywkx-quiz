@@ -268,6 +268,15 @@ footer.tip b{color:var(--ink3);font-weight:500}
 .code-btn:disabled{opacity:.55;cursor:not-allowed}
 .auth .btn.primary{width:100%;height:43px;margin-top:5px;font-size:15px}
 .auth-err{min-height:17px;font-size:12px;color:var(--danger);margin-top:8px;line-height:1.5}
+.auth-note{
+  margin-top:12px;padding:10px 12px;border-radius:10px;border:1px solid var(--line-soft);
+  background:var(--sunk);font-size:12px;color:var(--ink2);line-height:1.8;
+}
+.auth-note p{margin:0}
+.auth-note p + p{margin-top:4px}
+.auth-note b{color:var(--ink);font-weight:600}
+.auth-note a{color:var(--accent);text-decoration:none;border-bottom:1px solid rgba(178,58,46,.28);white-space:nowrap}
+.auth-note a:hover{border-bottom-color:var(--accent)}
 .divider{display:flex;align-items:center;gap:10px;color:var(--ink-4);font-size:11px;margin:14px 0}
 .divider:before,.divider:after{content:"";flex:1;height:1px;background:var(--line)}
 .wechat{
@@ -689,6 +698,10 @@ document.documentElement.classList.add("offline");
     </div>
     <button class="btn primary" id="btnLogin" type="button">登录</button>
     <div class="auth-err" id="authErr"></div>
+    <div class="auth-note">
+      <p><b>提示「账号不存在」或「密码错误」</b>：请联系管理员核对。</p>
+      <p><b>需要开通账号</b>：把学号和姓名发送到 <a href="mailto:dongzirui62@gszy.edu.cn?subject=%E7%94%B3%E8%AF%B7%E5%BC%80%E9%80%9A%E8%B4%A6%E5%8F%B7">dongzirui62@gszy.edu.cn</a>，账号申请会在 12 小时内受理。</p>
+    </div>
     <div class="auth-foot">账号由管理员统一发放 · 首次登录后请到「我的」修改初始密码</div>
   </div>
 </div>

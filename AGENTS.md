@@ -70,6 +70,7 @@ meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTi
 4. **`meoo deploy` 偶发 `ReadTimeout(3000)`**：重试一次即可。
 5. 数据库变更用 `meoo db migrate --name <snake_case> --sql "..."`；查询用 `meoo db query "SQL"`。
 6. 静态/容器环境**不要依赖容器本地磁盘持久化**（`data/` 不打包、不持久）；数据只放云 PostgreSQL。
+7. **推 GitHub**：沙箱内 `git` 到 github.com 的 443 偶发超时，且默认 HTTP/2 会报 `HTTP2 framing layer` / `GnuTLS recv error`，需 `git config http.version HTTP/1.1` + 加大 `http.postBuffer`。平台侧 `meoo-cli cloud set-secret` 存的是 **Edge Function Secret**，不会注入 git 进程，推送只能用 classic token（scope `repo`）；fine-grained token 即使勾了 `Contents: Read and write` 也可能仍只读。本地与远端 `backup-selfhost` 是两条无共同祖先的历史，推送需 `--force-with-lease=<branch>:<远端sha>`。
 
 ## 6. 功能约定（改功能前看这里）
 
