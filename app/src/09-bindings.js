@@ -92,6 +92,7 @@ document.addEventListener("keydown", function(e){
     if(e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "Enter"){ e.preventDefault(); memoGo(1); }
     else if(e.key === "ArrowLeft" || e.key === "ArrowUp"){ e.preventDefault(); memoGo(-1); }
     else if(mk2 === "N"){ e.preventDefault(); memoQuizThis(); }
+    else if(mk2 === "M" && st.memoId != null){ e.preventDefault(); memoDoneNext(st.memoId); }
     return;
   }
   if(st.cur == null) return;

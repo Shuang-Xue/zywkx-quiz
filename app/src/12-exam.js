@@ -560,6 +560,18 @@ function runSelfTest(){
     ok(st.memoId === _miN, "背题模式可翻回上一题");
     ok(st.used.length === _muN && st.stats.answered === _maN && st.cur === _mcN
        && Object.keys(st.mistakes).length === _mmN, "背题模式不改练习进度与统计");
+    // 22) 已背过标记 + 只看未背过筛选
+    st.settings = normalizeSettings({ memo: true, memoOnlyNew: true });
+    st.memoDone = {};
+    st.memoId = _fake[0].id;
+    ok(memoList().length === 3, "未标记时筛选后仍是 3 题");
+    toggleMemoDone(_fake[0].id);
+    ok(isMemoDone(_fake[0].id) && memoDoneCount() === 1, "标记已背过写入 memoDone");
+    ok(memoList().length === 2 && memoList().indexOf(_fake[0].id) < 0, "只看未背过会过滤已背的题");
+    render();
+    ok(document.getElementById("btnMemoDone") != null && document.getElementById("btnMemoFilter") != null, "背题页有标记与筛选按钮");
+    toggleMemoDone(_fake[0].id);
+    ok(!isMemoDone(_fake[0].id) && memoList().length === 3, "再次点击可取消已背过");
     st.settings.memo = false;
     clearHist();
     QS = _qs0; TOTAL = _total0; byId = _byId0;

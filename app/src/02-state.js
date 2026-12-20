@@ -20,7 +20,7 @@ function toast(msg){
 /* ---------- state ---------- */
 // 每个题库各自一份的字段（切换题库时整体替换）
 var BANK_FIELDS = ["queue","used","cur","picked","revealed","passed","stats","totals","daily","qstats",
-                   "mistakes","marks","examHistory","review","tab","combo","bestCombo","updatedAt"];
+                   "mistakes","marks","memoDone","examHistory","review","tab","combo","bestCombo","updatedAt"];
 
 function freshBankState(){
   return {
@@ -29,7 +29,7 @@ function freshBankState(){
     stats: {answered: 0, correct: 0, passed: 0},
     totals: {practiced: 0, answered: 0, correct: 0, passed: 0},
     combo: 0, bestCombo: 0,
-    daily: {}, qstats: {}, mistakes: {}, marks: {}, examHistory: [], review: null,
+    daily: {}, qstats: {}, mistakes: {}, marks: {}, memoDone: {}, examHistory: [], review: null,
     tab: "banks", updatedAt: 0
   };
 }
@@ -198,6 +198,7 @@ function resetBankProgress(id){
     ? shuffle(qs.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; }))
     : [];
   fresh.marks = old.marks || fresh.marks;
+  fresh.memoDone = old.memoDone || fresh.memoDone;
   fresh.daily = old.daily || fresh.daily;
   fresh.totals = old.totals || fresh.totals;
   fresh.examHistory = old.examHistory || fresh.examHistory;
@@ -301,12 +302,49 @@ function memoOrder(){
   list.sort(function(a, b){ return (Number(a.no) || 0) - (Number(b.no) || 0); });
   return list;
 }
-function memoList(){
-  return memoOrder().map(function(x){ return x.id; });
+function memoList(all){
+  var list = memoOrder();
+  if(!all && st.settings && st.settings.memoOnlyNew){
+    var done = st.memoDone || {};
+    var rest = list.filter(function(x){ return !done[x.id]; });
+    if(rest.length) list = rest;      // 全部背过时不筛，避免空列表
+  }
+  return list.map(function(x){ return x.id; });
 }
 function memoIndex(){
   var ids = memoList();
   return (st && st.memoId != null) ? ids.indexOf(st.memoId) : -1;
+}
+function memoDoneCount(){
+  var d = st.memoDone || {};
+  return Object.keys(d).filter(function(k){ return !!d[k]; }).length;
+}
+function isMemoDone(id){
+  return !!(st.memoDone && st.memoDone[id]);
+}
+/* 标记 / 取消「已背过」，只写 memoDone，不动练习数据 */
+function toggleMemoDone(id){
+  if(!st.memoDone || typeof st.memoDone !== "object") st.memoDone = {};
+  var now = !st.memoDone[id];
+  if(now) st.memoDone[id] = Date.now();
+  else delete st.memoDone[id];
+  save();
+  return now;
+}
+/* 背过一题后：只看未背过时自动翻到下一题，否则原地保留 */
+function memoDoneNext(id){
+  var now = toggleMemoDone(id);
+  var onlyNew = !!(st.settings && st.settings.memoOnlyNew);
+  save(); render();
+  if(now && onlyNew) memoGo(1);
+}
+/* 切换「只看未背过」筛选：当前题不在筛选结果里就顺延到第一道未背过的 */
+function toggleMemoFilter(){
+  st.settings.memoOnlyNew = !st.settings.memoOnlyNew;
+  var ids = memoList();
+  if(ids.length && ids.indexOf(st.memoId) < 0) st.memoId = ids[0];
+  save(); render();
+  toast(st.settings.memoOnlyNew ? "只看未背过的题" : "显示全部题目");
 }
 function memoGo(step){
   var ids = memoList();
@@ -324,7 +362,8 @@ function memoGo(step){
 /* 进入背题模式：定位到当前题（没有就从头），不动队列与作答状态 */
 function memoOpen(){
   clearHist();
-  if(!byId.has(st.memoId)) st.memoId = (st.cur != null) ? st.cur : (memoList()[0] || 0);
+  var ids = memoList();
+  if(ids.indexOf(st.memoId) < 0) st.memoId = (ids.indexOf(st.cur) >= 0) ? st.cur : (ids[0] || 0);
   st.settings.memo = true;
   clearAutoNext();
   save(); render();

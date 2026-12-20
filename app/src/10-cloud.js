@@ -64,6 +64,7 @@ function normalizeSettings(raw){
     goal: goal,
     srs: !!s.srs,
     memo: !!s.memo,
+    memoOnlyNew: !!s.memoOnlyNew,
     instant: !!s.instant,
     autoNext: !!s.autoNext,
     wrongTopic: (typeof t === "string") ? t : "",
@@ -155,6 +156,12 @@ function normalizeBank(raw){
       if(idOK(Number(k))) marks[k] = Number(s.marks[k]) || Date.now();
     });
   }
+  var memoDone = {};
+  if(s.memoDone && typeof s.memoDone === "object"){
+    Object.keys(s.memoDone).forEach(function(k){
+      if(idOK(Number(k)) && s.memoDone[k]) memoDone[k] = Number(s.memoDone[k]) || 1;
+    });
+  }
   var examHistory = [];
   if(Array.isArray(s.examHistory)){
     s.examHistory.slice(0, 20).forEach(function(h){
@@ -187,6 +194,7 @@ function normalizeBank(raw){
     qstats: qstats,
     mistakes: mistakes,
     marks: marks,
+    memoDone: memoDone,
     examHistory: examHistory,
     review: (s.review && Array.isArray(s.review.queue)) ? s.review : null,
     tab: tab,

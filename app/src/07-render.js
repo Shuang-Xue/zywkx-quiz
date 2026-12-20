@@ -214,12 +214,16 @@ function memoHTML(){
   var meta = '<span class="pill hot">背题模式</span>'
     + '<span class="pill">题库 ' + q.no + '</span>'
     + '<span class="pill dim">第 ' + (pos + 1) + ' / ' + ids.length + ' 题</span>';
+  if(isMemoDone(q.id)) meta += '<span class="pill hot">✓ 已背过</span>';
+  var _onlyNew = !!(st.settings && st.settings.memoOnlyNew);
+  meta += '<button class="linkbtn' + (_onlyNew ? ' on' : '') + '" id="btnMemoFilter" type="button">'
+        + (_onlyNew ? '只看未背过' : '显示全部') + '</button>';
   if(q.fimg) meta += '<span class="pill fig">⚠ 缺图</span>';
   meta += '<button class="linkbtn" id="btnReport" type="button">报错</button>';
   var _mk = !!(st.marks && st.marks[q.id]);
   meta += '<button class="linkbtn star' + (_mk ? ' on' : '') + '" id="btnMark" type="button">'
         + (_mk ? '★ 已收藏' : '☆ 收藏') + '</button>';
-  meta += '<span class="right">答案已标出</span>';
+  meta += '<span class="right">已背 ' + memoDoneCount() + ' / ' + memoOrder().length + ' 题</span>';
 
   var opts = "";
   for(var i=0;i<q.options.length;i++){
@@ -246,6 +250,8 @@ function memoHTML(){
 
   var actions = '<button class="btn ghost" id="btnMemoPrev" type="button"' + (pos <= 0 ? " disabled" : "") + '>上一题<span class="kbd">←</span></button>'
     + '<button class="btn primary" id="btnMemoNext" type="button">下一题<span class="kbd">Enter</span></button>'
+    + '<button class="btn ' + (isMemoDone(q.id) ? "primary" : "ghost") + '" id="btnMemoDone" type="button">'
+    + (isMemoDone(q.id) ? '✓ 已背过' : '标记已背过<span class="kbd">M</span>') + '</button>'
     + '<button class="btn ghost" id="btnMemoQuiz" type="button">背完这题</button>'
     + '<button class="btn ghost" id="btnMemoOff" type="button">退出背题</button>';
 
@@ -267,6 +273,10 @@ function bindMemo(){
   if(off) off.addEventListener("click", memoClose);
   var qz = document.getElementById("btnMemoQuiz");
   if(qz) qz.addEventListener("click", memoQuizThis);
+  var dn = document.getElementById("btnMemoDone");
+  if(dn) dn.addEventListener("click", function(){ memoDoneNext(st.memoId); });
+  var fl = document.getElementById("btnMemoFilter");
+  if(fl) fl.addEventListener("click", toggleMemoFilter);
   var rp = document.getElementById("btnReport");
   if(rp) rp.addEventListener("click", function(){ if(st.memoId != null) openReport(st.memoId); });
   var mk = document.getElementById("btnMark");
