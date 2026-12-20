@@ -22,7 +22,7 @@
 | `app/admin_template.html` | 管理后台模板（占位 `/*__QIDX__*/` `/*__BANKS__*/`） |
 | `app/build.py` | 构建脚本：题库 → `site/`、`site/admin.html`、`site/banks/*.json`、PWA 资源、`docs/` |
 | `app/build_offline.py` | 生成离线单文件版 `offline/中医外科学-抽题练习-离线版.html` |
-| `app/notice.json` + `app/VERSION` | 版本号（当前 3.1.0）与更新公告（`version` 必须等于 `VERSION`） |
+| `app/notice.json` + `app/VERSION` | 版本号（当前 3.6.0）与更新公告（`version` 必须等于 `VERSION`） |
 | `app/pwa/` | `manifest.json`、`sw.js`（学生端）、`admin-manifest.json`（管理端）、图标 |
 | `server.py` | 后端：静态托管 `site/` + 全部 API + 双存储（SQLite / Supabase） |
 | `banks/` `explain/` | 题库源数据与解析（由脚本生成，不要手改 JSON） |
@@ -75,6 +75,7 @@ meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTi
 
 ## 6. 功能约定（改功能前看这里）
 
+- **界面视觉系统（v3.6.0，`app/template.html` / `app/admin_template.html` 的 `:root`）**：路线是「纸 · 墨 · 朱砂」——暖白纸面（`--paper` / `--paper-deep`）、卡面渐层（`--card` → `--card-top`）、墨色文字四阶（`--ink` / `--ink2` / `--ink3` / `--ink-4`）、朱砂三阶强调（`--accent` / `--accent-hi` / `--accent-deep` + `--accent-soft`），宋体 `--serif` 用于标题题干、`--sans` 用于正文。**层次与圆角只能用 token**：投影 `--sh-1/2/3`、朱砂投影 `--sh-accent`、圆角 `--r-lg/--r-md/--r-sm`；新增样式不要写死 `box-shadow`/`border-radius`/色值，否则深色模式与后续精修会失配。深色模式在 `[data-theme="dark"]` 覆盖同一批变量（含 `--sh-*`），后台与学生端共用一套观感。改样式时**不要动既有 class 名与 DOM 结构**，`?selftest=1` 依赖它们。
 - **极速模式（`settings.instant`）**：点选项立即判分（`pick()` 内直接 `submit()`）。它下面还有一个独立开关 **答对自动下一题（`settings.autoNext`，默认关闭，随账号同步）**：`submit()` 里只有「极速模式 + 开关开启 + 答对」才 `setTimeout(serveNext, AUTO_NEXT_DELAY=900)`；答错与「不会」照旧停留看解析。`pick()` 与 `serveNext()` 入口都会 `clearAutoNext()`，防止跨题误跳；`autoNext` 必须加进 `normalizeSettings()`（`app/src/10-cloud.js`）的返回字段，否则云端状态会把它丢掉。
 - **重置题库进度（`resetBankProgress(id)`，`app/src/02-state.js`）**：id 可为题库或分库虚拟库（`父库@分库名`）。清空该库 `queue / used / stats / mistakes` 并重新洗牌，**保留** `marks`、`daily`、`totals`、`examHistory`；重置的是当前库时就地替换顶层 `BANK_FIELDS` 并回练习页重新发题，其他库只写 `st.banks[id]` 且 `tab="banks"`，切过去生效。UI 在「我的 → 重置题库进度」（下拉由 `resetBankOptions()` 生成，提示文案 `resetHint()`），二次确认用 `confirm()`；题库懒加载未就绪时队列为空，`switchBank()` 会补队列，不要在这里强行拉取题目。
 - **上一题回看（v3.2.0，`app/src/02-state.js`）**：答题页「上一题 ←」最多回退 5 题，读的是内存快照缓存（`histBack` / `histFwd`，上限 `HIST_MAX = 5`），快照只含 `id / picked / revealed / passed`。`goBack()` / `goForward()` 仅改这几个字段（外加 `padSel = 0`），**不得**动 `st.used`、`st.stats`、`st.mistakes`，否则回退会被重复计题。`serveNext()` 开头 `pushHist(snapNow())` 记录离开的题（同 id 不重复入栈），再清判分；回看态渲染「回到最新」按钮与「回看中」标签，键盘 ← / → 对应回退与回放。切换题库（`switchBank`）、重开一轮（`newRound`）、重置当前库进度（`resetBankProgress`）、进入错题/收藏/专项（`startReview` / `reviewOne` / `startMarked` / `startTopic`）都必须 `clearHist()`——跨库快照的题号不在当前 `byId` 里，渲染会取不到题。自检 19/20 两组用例覆盖「恢复作答状态」「不改统计」「上限 5 条」「按钮存在」。

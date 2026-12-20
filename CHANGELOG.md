@@ -4,6 +4,38 @@
 
 ---
 
+## v3.6.0 — 2026-12-20
+
+界面视觉精修，不改任何业务逻辑、数据结构与接口。
+
+### 设计系统
+
+- `app/template.html` 的 `:root` 重写为「纸 · 墨 · 朱砂」一套 token：纸色 `--paper/--paper-deep`、卡片渐层 `--card/--card-top`、朱砂三阶 `--accent/--accent-hi/--accent-deep`、绿 / 金 / 危险色成对补齐 soft 变体
+- 新增层次 token：`--sh-1/--sh-2/--sh-3`（三级投影）与 `--sh-accent`（朱砂按钮投影）、`--r-lg/--r-md/--r-sm`（圆角）。后续改样式优先取这些变量，不要再随手写死数值
+- 字体改为 `Noto Serif SC` 优先的宋体系（标题/题干）配 `PingFang SC / 苹方 / 微软雅黑`（正文），并开启 `text-rendering:optimizeLegibility`
+- 极淡纸纤维底纹（`body:before` 双向斜纹 + multiply），只做材质不压内容；`.wrap` 提升到 `z-index:1`
+- 全局 `:focus-visible` 焦点环统一为朱砂色，键盘操作可见
+
+### 学生端
+
+- 顶部印章 `.seal` 改为渐变 + 内描边；标题字重与字距重排；胶囊标签页改为内凹槽 + 选中投影
+- 统计卡、题库卡、错题条目改为卡面渐层 + 三级投影，悬停有 1–2px 上浮与投影加深
+- 选项 `.opt` 新增左侧 3px 状态条：选中朱砂 / 答对墨绿 / 答错砖红，字母块由圆形改为 7px 圆角方块，勾叉标记带缩放淡入
+- 按钮体系改为渐层填充 + 内高光，`:active` 下压 1px；`primary` 用朱砂渐变与 `--sh-accent`
+- 解析块左标尺由 `#c9b990` 改为 `--gold`，行高 1.9；打卡热力日历换成朱砂阶梯色，今日金圈、`hover` 轻微放大
+- 开关 `.switch` 圆钮改纯白 + 缓动曲线，勾选态用渐变绿并补 `focus-visible` 光圈
+- 深色模式同步补齐 `--sh-*`、`--card-top`、`--gold-soft` 等新变量，不再出现浅色投影漏到深色里的问题
+
+### 管理后台
+
+- `app/admin_template.html` 的 `:root` 与学生端对齐（同一套纸/墨/朱砂/投影/圆角），追加「视觉精修」样式段统一处理纸纹、印章、登录卡、KPI、卡片、表格、分页、弹窗与移动端
+- 表格表头渐层、行悬停改成极淡朱砂；`.opbtn` / `.pager button` / `.btn` 补过渡；`input:focus` 用朱砂描边 + 3px 光圈
+
+### 兼容性
+
+- 所有既有 class 名与 DOM 结构未变，`?selftest=1` 的 24 项断言全部通过
+- `python app/build.py` 重新生成 `site/`、`docs/`，`python app/build_offline.py` 重新生成离线单文件版
+
 ## v3.5.0 — 2026-12-20
 
 按代码审查意见加固管理后台：安全、导入可靠性、以及账号运营能力。学生端练习功能不变。

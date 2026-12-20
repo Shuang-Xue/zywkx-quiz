@@ -18,10 +18,21 @@
 <title>数据后台 · 医学题库</title>
 <style>
 :root{
-  --paper:#f4f1ea; --card:#fff; --line:#e4ded1; --ink:#241f19; --ink2:#5d5548; --ink3:#918878;
-  --accent:#b23a2e; --green:#2f7d5f; --gold:#b58a45;
-  --serif:"Songti SC","Noto Serif SC","SimSun",serif;
-  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Segoe UI",sans-serif;
+  --paper:#f4f1e9; --paper-deep:#efeade;
+  --card:#fff; --card-top:#fffefb; --card-2:#fdfbf5;
+  --line:#e4ded1; --line-soft:#f2ede2; --line-strong:#dbd2c0;
+  --ink:#201b15; --ink2:#5b5346; --ink3:#8d8475; --ink-4:#9e9585;
+  --accent:#ad3628; --accent-hi:#c14534; --accent-deep:#8d2b1f; --accent-soft:#fdf4f1;
+  --green:#2c7859; --green-soft:#f0f8f3;
+  --danger:#c24334; --danger-soft:#fdf2ef;
+  --gold:#a0864f; --gold-soft:#f7efe0;
+  --sunk:#f4efe3; --tabs-bg:#e9e3d4;
+  --sh-1:0 1px 2px rgba(58,42,24,.05), 0 2px 8px -3px rgba(58,42,24,.07);
+  --sh-2:0 1px 2px rgba(58,42,24,.05), 0 10px 26px -14px rgba(58,42,24,.18);
+  --sh-3:0 2px 4px rgba(58,42,24,.06), 0 22px 58px -20px rgba(58,42,24,.26);
+  --sh-accent:0 6px 16px -8px rgba(173,54,40,.55);
+  --serif:"Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif;
+  --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
 }
 *{box-sizing:border-box}
 body{
@@ -185,6 +196,54 @@ td.ops{white-space:nowrap}
   opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:99;max-width:82vw;text-align:center}
 .atoast.show{opacity:.96;transform:translate(-50%,0)}
 .tools .pill.warn[hidden]{display:none}
+
+/* ---------- 视觉精修（与学生端共用同一套纸墨朱砂观感） ---------- */
+body:before{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;opacity:.5;
+  background-image:
+    repeating-linear-gradient(115deg, rgba(160,134,79,.05) 0 1px, transparent 1px 7px),
+    repeating-linear-gradient(25deg, rgba(32,27,21,.025) 0 1px, transparent 1px 11px);
+  mix-blend-mode:multiply;
+}
+.wrap{position:relative;z-index:1}
+:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.seal{position:relative;background:linear-gradient(155deg,var(--accent-hi),var(--accent) 52%,var(--accent-deep));
+  box-shadow:var(--sh-accent),inset 0 1px 0 rgba(255,255,255,.22);border-radius:11px}
+.seal:after{content:"";position:absolute;inset:4px;border:1px solid rgba(255,255,255,.3);border-radius:7px}
+h1{letter-spacing:.02em;font-weight:700}
+.sub{letter-spacing:.1em}
+.login-card{background:linear-gradient(180deg,var(--card-top),var(--card) 55%);border-radius:22px;
+  box-shadow:var(--sh-3);padding:28px 26px 22px}
+input:focus,.acct-ta:focus{border-color:var(--accent);box-shadow:0 0 0 3px rgba(173,54,40,.12)}
+.btn.primary{background:linear-gradient(180deg,var(--accent-hi),var(--accent));box-shadow:var(--sh-accent),inset 0 1px 0 rgba(255,255,255,.18)}
+.btn.primary:hover{background:linear-gradient(180deg,var(--accent),var(--accent-deep))}
+.btn.ghost{background:var(--card);border-color:var(--line-strong);color:var(--ink2)}
+.btn.ghost:hover{background:var(--card-2);border-color:var(--ink-4);color:var(--ink)}
+.btn:active{transform:translateY(1px)}
+.kpi{background:linear-gradient(180deg,var(--card-top),var(--card));border-radius:14px;box-shadow:var(--sh-1);
+  transition:box-shadow .2s,border-color .2s,transform .2s}
+.kpi:hover{border-color:var(--line-strong);box-shadow:var(--sh-2);transform:translateY(-1px)}
+.kpi .k{font-size:11px;letter-spacing:.07em}
+.kpi .v{font-size:24px;letter-spacing:-.01em}
+.card{background:linear-gradient(180deg,var(--card-top) 0%,var(--card) 40%);border-radius:16px;box-shadow:var(--sh-1);
+  padding:17px 18px}
+.card h2{font-size:14px;letter-spacing:.01em}
+.card h2 .tag{background:var(--sunk);color:var(--ink3);border:1px solid var(--line-soft)}
+.bk,.acct-box{background:var(--card-2);border-color:var(--line-soft);border-radius:12px}
+.tblwrap{border:1px solid var(--line-soft)}
+th{background:linear-gradient(180deg,#fffefb,#faf6ec)}
+tbody tr{transition:background .14s}
+tbody tr:hover{background:var(--accent-soft)}
+td,th{border-bottom:1px solid var(--line-soft)}
+.pill{border-radius:6px;font-weight:500}
+.dlg{border-radius:18px;background:linear-gradient(180deg,var(--card-top),var(--card) 50%);box-shadow:var(--sh-3)}
+.opbtn{border-radius:7px;transition:background .15s,color .15s,border-color .15s}
+.pager button{border-radius:8px;transition:background .15s,border-color .15s}
+@media (max-width:560px){
+  .card{padding:14px 13px;border-radius:14px}
+  .login-card{padding:22px 18px 18px}
+  .kpi .v{font-size:21px}
+}
 </style>
 </head>
 <body>
