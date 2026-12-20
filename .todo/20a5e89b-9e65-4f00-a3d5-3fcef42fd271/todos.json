@@ -2,50 +2,36 @@
   {
     "id": "1",
     "status": "completed",
-    "content": "解压源码并读 AGENTS.md，跑通 build/smoke 基线",
+    "content": "阅读 server.py / admin_template.html 确认改动面",
     "priority": "high",
     "skills": []
   },
   {
     "id": "2",
-    "status": "completed",
-    "content": "实现功能1：极速模式下答对自动下一题 + 我的页开关",
+    "status": "in_progress",
+    "content": "后端：随机初始管理员密码、登录失败限速、改密撤销其他会话",
     "priority": "high",
     "skills": []
   },
   {
     "id": "3",
-    "status": "completed",
-    "content": "实现功能2：我的页重置题库进度（支持分库全部/单个）",
+    "status": "pending",
+    "content": "后端：导入全量校验+事务写入、分页搜索、统计缓存、审计日志、停用/重置密码/强制下线",
     "priority": "high",
     "skills": []
   },
   {
     "id": "4",
-    "status": "completed",
-    "content": "补自检用例、升版本与更新公告",
-    "priority": "medium",
+    "status": "pending",
+    "content": "后台前端：改密弹窗、密码框隐藏、账号操作列、搜索分页、审计列表",
+    "priority": "high",
     "skills": []
   },
   {
     "id": "5",
-    "status": "completed",
-    "content": "跑 build + smoke 验证，更新 AGENTS.md / CHANGELOG.md",
-    "priority": "high",
-    "skills": []
-  },
-  {
-    "id": "6",
-    "status": "completed",
-    "content": "启动预览核对页面渲染",
+    "status": "pending",
+    "content": "升 v3.5.0、补文档、build + smoke + 预览验证",
     "priority": "medium",
-    "skills": []
-  },
-  {
-    "id": "7",
-    "status": "completed",
-    "content": "背题模式「已背过」标记 + 只看未背过筛选（v3.4.0）",
-    "priority": "high",
     "skills": []
   }
 ]

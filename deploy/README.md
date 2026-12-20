@@ -59,7 +59,8 @@ meoo deploy        # 自动构建 site/ -> 上传源码 -> 云端构建 -> 启�
 
 部署完成后终端会输出公网链接。验证：
 - 打开 `https://<你的链接>/api/health`，应返回 `{"ok":true,...,"store":"supabase"}`（说明已连上云 PostgreSQL，不是临时 SQLite）
-- 打开首页用默认管理员 `admin / admin123` 登录：**先去 `/admin.html` 右上角「改密码」**，再到「账号管理」批量导入/新增用户
+- 管理员初始密码**在容器启动日志里打印一次**（自动生成的随机密码，`ZYWKX_ADMIN_PASS` 可覆盖，`admin123` 等弱值会被拒绝）：`docker logs` / 部署日志里搜「管理员初始密码」即可拿到。打开 `/admin.html` 用它登录后会**强制改密**，改完再去「账号管理」批量导入/新增用户
+- 云数据库首次升级请先执行后台安全加固建表：`migrations/20261220_admin_hardening.sql`（新建 `user_flags` / `audit_log`；未建表时服务仍可用，只是审计与停用失效）
 - 用户登录后进度写入云数据库，重新部署/冷启动不会丢
 
 ### 5. 常见问题
@@ -110,7 +111,7 @@ sudo bash deploy/install.sh
 
 - 用户端：`http://<公网IP>:8080/`
 - 管理后台：`http://<公网IP>:8080/admin.html`
-- 默认管理员：`admin / admin123`（**登录后立刻点右上角「改密码」**）
+- 管理员初始密码：首次启动时随机生成并打印在 `journalctl -u zywkx` 日志里（`ZYWKX_ADMIN_PASS` 可覆盖，`admin123` 等弱值会被拒绝），**首次登录强制改密**
 - 账号管理：后台下方「账号管理」→ 批量导入（每行 `账号,初始密码,姓名`）或零散新增；初始密码登录的账号会提示到「我的 → 账号安全」改密
 - 备份：复制 `/opt/zywkx/data/app.db` 即可；恢复时停服务替换该文件
 - 更新代码：`cd /opt/zywkx && sudo git pull && sudo systemctl restart zywkx`

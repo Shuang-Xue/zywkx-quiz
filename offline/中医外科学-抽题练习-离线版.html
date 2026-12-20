@@ -736,7 +736,7 @@ document.documentElement.classList.add("offline");
   <main id="view"></main>
 
   <footer class="tip">
-    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.4.0</span><br>
+    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.5.0</span><br>
     键盘：<b>A–E</b> 选项 · <b>Enter</b> 提交 / 下一题 · <b>N</b> 不会<br>
     <button class="linkbtn" id="btnFeedback" type="button">联系开发者 · 反馈问题</button>
   </footer>
@@ -3866,8 +3866,8 @@ async function sendFeedback(){
 }
 
 /* ---------- v1.0：版本标记与更新公告 ---------- */
-var VER = "3.4.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
-var UPDATE_NOTICE = {"version":"3.4.0","title":"背题模式支持「已背过」标记与筛选","sub":"这次更新：","items":["背题页新增「标记已背过」（M 键），标过的题顶部显示「✓ 已背过」，再点一次可取消","点「只看未背过 / 显示全部」可切换筛选：只看还没背的题，背完自动翻下一道，列表上方显示「已背 x / N 题」","标记按题库分别保存，随账号同步；背题标记不属于练习进度，重置题库进度时会保留"]};                // 公告内容单一来源 app/notice.json（构建注入）
+var VER = "3.5.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
+var UPDATE_NOTICE = {"version":"3.5.0","title":"管理后台安全加固","sub":"本次更新主要面向管理员与账号安全，学生端练习功能没有变化：","items":["管理员首次启动不再使用固定默认密码，改为一次性随机初始密码，首次登录强制改密","管理员登录连续失败 5 次锁定 10 分钟；改密后其他设备的会话立即失效","后台账号列表支持搜索与分页，并可按账号停用 / 启用、重置密码、强制下线","批量导入改为先整体校验再写入，中途失败不会留下半个批次；新增操作审计记录"]};                // 公告内容单一来源 app/notice.json（构建注入）
 function needUpdateNotice(){
   try{ return localStorage.getItem(VER_KEY) !== VER; }catch(e){ return true; }
 }

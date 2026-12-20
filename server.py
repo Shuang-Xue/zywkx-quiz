@@ -36,6 +36,15 @@ COOKIE_ADMIN = "zywkx_admin_sid"
 SESSION_SECONDS = 30 * 24 * 3600
 PBKDF2_ROUNDS = 200000
 MAX_BODY = 2 * 1024 * 1024
+# 管理员登录失败限速：窗口内失败达到上限即锁定一段时间（进程内计数，重启清零）
+LOGIN_MAX_FAILS = 5
+LOGIN_WINDOW = 600
+LOGIN_LOCK = 600
+LOGIN_TRACK_MAX = 5000
+# 统计接口缓存时间（秒），避免后台每次刷新都全量扫描用户状态
+STATS_TTL = 30
+# 停用账号名单缓存时间（秒），避免每个请求都查一次标记表
+DISABLED_TTL = 10
 
 
 class ApiError(Exception):
@@ -115,6 +124,127 @@ def user_public(row):
     }
 
 
+# ---------------- 登录失败限速（进程内） ----------------
+_LOGIN_FAILS = {}
+
+
+def _login_key(ip, username):
+    return "%s|%s" % (str(ip or "")[:64], str(username or "")[:32])
+
+
+def login_locked_for(key):
+    """返回剩余锁定秒数；0 表示未锁定。"""
+    rec = _LOGIN_FAILS.get(key)
+    if not rec or not rec.get("lock_until"):
+        return 0
+    left = int(rec["lock_until"] - time.time())
+    if left <= 0:
+        _LOGIN_FAILS.pop(key, None)
+        return 0
+    return left
+
+
+def login_fail(key):
+    now = time.time()
+    if len(_LOGIN_FAILS) > LOGIN_TRACK_MAX:
+        for k in [k for k, v in _LOGIN_FAILS.items() if not v.get("lock_until") or v["lock_until"] <= now]:
+            _LOGIN_FAILS.pop(k, None)
+    rec = _LOGIN_FAILS.get(key)
+    if not rec or now - rec.get("first", 0) > LOGIN_WINDOW:
+        rec = {"count": 0, "first": now, "lock_until": 0}
+    rec["count"] = int(rec.get("count") or 0) + 1
+    if rec["count"] >= LOGIN_MAX_FAILS:
+        rec["lock_until"] = now + LOGIN_LOCK
+        rec["count"] = 0
+        rec["first"] = now
+    _LOGIN_FAILS[key] = rec
+
+
+def login_clear(key):
+    _LOGIN_FAILS.pop(key, None)
+
+
+def mask_ip(ip):
+    s = str(ip or "")
+    if not s:
+        return "-"
+    if ":" in s:  # IPv6 只留前两段
+        return ":".join(s.split(":")[:2]) + ":…"
+    parts = s.split(".")
+    return ".".join(parts[:3]) + ".*" if len(parts) == 4 else s
+
+
+_DISABLED_CACHE = {"at": 0.0, "set": set()}
+
+
+def invalidate_disabled_cache():
+    _DISABLED_CACHE["at"] = 0.0
+
+
+def disabled_usernames(store, force=False):
+    now = time.time()
+    if force or now - float(_DISABLED_CACHE.get("at") or 0) > DISABLED_TTL:
+        try:
+            _DISABLED_CACHE["set"] = set(store.list_disabled())
+            _DISABLED_CACHE["at"] = now
+        except Exception:
+            traceback.print_exc()
+    return _DISABLED_CACHE["set"]
+
+
+_STATS_CACHE = {"at": 0.0, "data": None}
+
+
+def invalidate_stats_cache():
+    _STATS_CACHE["at"] = 0.0
+    _STATS_CACHE["data"] = None
+
+
+def prepare_items(raw_items):
+    """导入前全量校验：返回 (待写入行, 跳过列表, 无效列表)，不做任何写入。"""
+    existing = set()
+    try:
+        existing = {str(u.get("username") or "") for u in (STORE_REF.get("store").list_users() if STORE_REF.get("store") else [])}
+    except Exception:
+        traceback.print_exc()
+    ready, skipped, invalid, seen = [], [], [], set()
+    for raw_u, raw_p, raw_n in raw_items:
+        username = clean_username(raw_u)
+        password = clean_password(str(raw_p or "").strip())
+        display = clean_display_name(raw_n)
+        if not username:
+            invalid.append({"line": str(raw_u or "")[:30], "text": str(raw_u or "")[:60], "reason": "账号格式不正确"})
+            continue
+        if not password:
+            invalid.append({"line": username, "text": username, "reason": "初始密码至少 6 位"})
+            continue
+        if username in seen:
+            skipped.append({"username": username, "reason": "本次导入中重复"})
+            continue
+        seen.add(username)
+        if username in existing:
+            skipped.append({"username": username, "reason": "账号已存在"})
+            continue
+        ready.append({"username": username, "password": password, "name": display})
+    return ready, skipped, invalid
+
+
+# 让 prepare_items() 能拿到当前存储；route() 里每次请求设置
+STORE_REF = {}
+
+
+def admin_must_change(store, username):
+    """初始管理员密码（自动生成或环境变量指定）在首次改密前视为「待改密」。"""
+    try:
+        changed = store.list_audit(50, "admin.password.change")
+        if any(str(r.get("actor") or "") == username for r in changed):
+            return False
+        boot = store.list_audit(20, "admin.bootstrap")
+        return any(str(r.get("target") or "") == username for r in boot)
+    except Exception:
+        return False
+
+
 # ---------------- 存储后端：SQLite ----------------
 SQLITE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS admins(
@@ -144,6 +274,24 @@ CREATE TABLE IF NOT EXISTS quiz_state(
   rev INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL
 );
+-- 账号停用标记：只新增记录，不改 users 表结构
+CREATE TABLE IF NOT EXISTS user_flags(
+  username TEXT PRIMARY KEY,
+  disabled INTEGER NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+-- 敏感操作审计：管理员登录、改密、增删账号、停用、重置密码
+CREATE TABLE IF NOT EXISTS audit_log(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL,
+  actor TEXT NOT NULL DEFAULT '',
+  action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  ip TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(kind, username);
 """
 
@@ -230,6 +378,44 @@ class SQLiteStore:
         finally:
             conn.close()
 
+    def create_users_bulk(self, rows, created_at):
+        """一个事务里写入全部账号：任何一条失败都整体回滚，返回已写入数量。"""
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            for r in rows:
+                conn.execute(
+                    "INSERT INTO users(username, display_name, password_hash, must_change_password, created_at) VALUES (?,?,?,1,?)",
+                    (r["username"], r.get("name") or "", r["password_hash"], created_at))
+            conn.commit()
+            return len(rows)
+        except Exception:
+            conn.rollback()
+            raise
+        finally:
+            conn.close()
+
+    def set_user_disabled(self, username, disabled, reason, updated_at):
+        self._run("INSERT INTO user_flags(username, disabled, reason, updated_at) VALUES (?,?,?,?) "
+                  "ON CONFLICT(username) DO UPDATE SET disabled=excluded.disabled, reason=excluded.reason, "
+                  "updated_at=excluded.updated_at",
+                  (username, 1 if disabled else 0, reason or "", updated_at))
+
+    def list_disabled(self):
+        return [r["username"] for r in self._all("SELECT username FROM user_flags WHERE disabled=1")]
+
+    def set_must_change(self, username, flag):
+        self._run("UPDATE users SET must_change_password=? WHERE username=?", (1 if flag else 0, username))
+
+    def audit(self, actor, action, target, ip, detail):
+        self._run("INSERT INTO audit_log(ts, actor, action, target, ip, detail) VALUES (?,?,?,?,?,?)",
+                  (now_iso(), actor or "", action, target or "", ip or "", detail or ""))
+
+    def list_audit(self, limit=50, action=""):
+        if action:
+            return self._all("SELECT * FROM audit_log WHERE action=? ORDER BY id DESC LIMIT ?", (action, int(limit)))
+        return self._all("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (int(limit),))
+
     def create_session(self, kind, username, thash, expires_at, created_at):
         self._run("INSERT INTO sessions(token_hash, kind, username, expires_at, created_at) VALUES (?,?,?,?,?)",
                   (thash, kind, username, expires_at, created_at))
@@ -243,8 +429,15 @@ class SQLiteStore:
     def delete_expired_sessions(self, now_ts):
         self._run("DELETE FROM sessions WHERE expires_at <= ?", (int(now_ts),))
 
-    def delete_user_other_sessions(self, username, keep_hash):
-        self._run("DELETE FROM sessions WHERE kind='user' AND username=? AND token_hash<>?", (username, keep_hash))
+    def delete_user_other_sessions(self, username, keep_hash, kind="user"):
+        self._run("DELETE FROM sessions WHERE kind=? AND username=? AND token_hash<>?", (kind, username, keep_hash))
+
+    def list_sessions(self, kind, username, now_ts):
+        return self._all("SELECT * FROM sessions WHERE kind=? AND username=? AND expires_at>?",
+                         (kind, username, int(now_ts)))
+
+    def delete_user_sessions(self, kind, username):
+        self._run("DELETE FROM sessions WHERE kind=? AND username=?", (kind, username))
 
     def get_state(self, owner_id):
         return self._one("SELECT * FROM quiz_state WHERE owner_id=?", (owner_id,))
@@ -392,6 +585,44 @@ class SupabaseStore:
                           {"password_hash": password_hash, "must_change_password": 0}, returning=True)
         return res[0] if isinstance(res, list) and res else None
 
+    def create_users_bulk(self, rows, created_at):
+        """REST 无跨行事务：逐条写入，失败即停止并抛出，由调用方按「已写入 N 个」回报。"""
+        done = 0
+        for r in rows:
+            self.create_user(r["username"], r.get("name") or "", r["password_hash"], created_at)
+            done += 1
+        return done
+
+    def set_user_disabled(self, username, disabled, reason, updated_at):
+        row = {"username": username, "disabled": 1 if disabled else 0,
+               "reason": reason or "", "updated_at": updated_at}
+        try:
+            self._req("POST", "user_flags", body=[row], prefer="resolution=merge-duplicates,return=minimal")
+        except Exception:
+            self._patch("user_flags", {"username": "eq." + username},
+                        {"disabled": row["disabled"], "reason": row["reason"], "updated_at": updated_at})
+
+    def list_disabled(self):
+        rows = self._select("user_flags", {"disabled": "eq.1", "select": "username"})
+        return [str(r.get("username") or "") for r in rows if r.get("username")]
+
+    def set_must_change(self, username, flag):
+        self._patch("users", {"username": "eq." + username}, {"must_change_password": 1 if flag else 0})
+
+    def audit(self, actor, action, target, ip, detail):
+        try:
+            self._insert("audit_log", {"ts": now_iso(), "actor": actor or "", "action": action,
+                                       "target": target or "", "ip": ip or "", "detail": detail or ""})
+        except Exception:
+            # 审计写失败不能影响主流程（表未建时尤其如此）
+            traceback.print_exc()
+
+    def list_audit(self, limit=50, action=""):
+        params = {"select": "*", "order": "id.desc", "limit": str(int(limit))}
+        if action:
+            params["action"] = "eq." + action
+        return self._select("audit_log", params)
+
     def create_session(self, kind, username, thash, expires_at, created_at):
         self._insert("sessions", {"token_hash": thash, "kind": kind, "username": username,
                                   "expires_at": int(expires_at), "created_at": created_at})
@@ -406,8 +637,15 @@ class SupabaseStore:
     def delete_expired_sessions(self, now_ts):
         self._delete("sessions", {"expires_at": "lte.%d" % int(now_ts)})
 
-    def delete_user_other_sessions(self, username, keep_hash):
-        self._delete("sessions", {"kind": "eq.user", "username": "eq." + username, "token_hash": "neq." + keep_hash})
+    def delete_user_other_sessions(self, username, keep_hash, kind="user"):
+        self._delete("sessions", {"kind": "eq." + kind, "username": "eq." + username, "token_hash": "neq." + keep_hash})
+
+    def list_sessions(self, kind, username, now_ts):
+        return self._select("sessions", {"kind": "eq." + kind, "username": "eq." + username,
+                                         "expires_at": "gt.%d" % int(now_ts)})
+
+    def delete_user_sessions(self, kind, username):
+        self._delete("sessions", {"kind": "eq." + kind, "username": "eq." + username})
 
     def get_state(self, owner_id):
         rows = self._select("quiz_state", {"owner_id": "eq." + owner_id, "limit": "1"})
@@ -554,8 +792,9 @@ def compute_admin_stats(users_rows, state_rows):
     }
 
 
-def list_admin_users(users_rows, state_rows):
+def list_admin_users(users_rows, state_rows, disabled=None):
     state_map = {r["owner_id"]: r for r in state_rows}
+    disabled = disabled or set()
     out = []
     for r in users_rows:
         q = state_map.get(r["username"])
@@ -569,11 +808,30 @@ def list_admin_users(users_rows, state_rows):
                 pass
         out.append({"username": r["username"], "name": r.get("display_name") or "",
                     "mustChangePassword": bool(int(r.get("must_change_password") or 0)),
+                    "disabled": r["username"] in disabled,
                     "created_at": r.get("created_at"), "last_login_at": r.get("last_login_at"),
                     "has_state": bool(q and q.get("state")), "practiced": practiced, "answered": answered,
                     "updated_at": q.get("updated_at") if q else None})
     out.sort(key=lambda x: (str(x.get("created_at") or ""), x["username"]), reverse=True)
     return out
+
+
+def search_users(rows, q):
+    """后台账号列表搜索：账号 / 姓名 模糊匹配（忽略大小写）。"""
+    q = (q or "").strip().lower()
+    if not q:
+        return rows
+    return [u for u in rows
+            if q in str(u.get("username") or "").lower() or q in str(u.get("name") or "").lower()]
+
+
+def count_sessions(store, kind, username, now_ts):
+    """在有效会话里数某个账号还剩几条（用于后台显示/清理）。"""
+    try:
+        return len(store.list_sessions(kind, username, int(now_ts)))
+    except Exception:
+        traceback.print_exc()
+        return 0
 
 
 # ---------------- HTTP ----------------
@@ -657,6 +915,8 @@ class AppHandler(SimpleHTTPRequestHandler):
         row = self.store.find_user(u)
         if not row:
             raise ApiError(401, "账号不存在")
+        if u in disabled_usernames(self.store):
+            raise ApiError(403, "账号已停用，请联系管理员")
         return row
 
     def require_admin(self):
@@ -722,8 +982,13 @@ class AppHandler(SimpleHTTPRequestHandler):
             traceback.print_exc()
             self.send_json({"ok": False, "error": "服务器内部错误", "message": "服务器内部错误"}, 500)
 
+    def client_ip(self):
+        return self.client_address[0] if self.client_address else ""
+
     def route(self, method, path):
         store = self.store
+        STORE_REF["store"] = store
+        query = urllib.parse.parse_qs(urlparse(self.path).query)
         if method == "GET" and path == "/api/health":
             return {"ok": True, "time": now_iso(), "store": store.name}
 
@@ -735,9 +1000,17 @@ class AppHandler(SimpleHTTPRequestHandler):
             password = str(body.get("password") or "")
             if not username or not password:
                 raise ApiError(400, "请输入账号和密码")
+            key = _login_key(self.client_ip(), "u:" + username)
+            left = login_locked_for(key)
+            if left:
+                raise ApiError(429, "尝试次数过多，请 %d 分钟后再试" % max(1, left // 60))
             row = store.find_user(username)
             if not row or not verify_password(password, row.get("password_hash") or ""):
+                login_fail(key)
                 raise ApiError(401, "账号或密码不正确")
+            if username in disabled_usernames(store):
+                raise ApiError(403, "账号已停用，请联系管理员")
+            login_clear(key)
             store.update_user_login(username, now_iso())
             store.delete_expired_sessions(int(time.time()))
             token = self.create_session("user", username)
@@ -824,16 +1097,26 @@ class AppHandler(SimpleHTTPRequestHandler):
             password = str(body.get("password") or "")
             if not username or not password:
                 raise ApiError(400, "请输入账号和密码")
+            key = _login_key(self.client_ip(), "a:" + username)
+            left = login_locked_for(key)
+            if left:
+                raise ApiError(429, "失败次数过多，已锁定 %d 分钟" % max(1, left // 60))
             row = store.find_admin(username)
             if not row or not verify_password(password, row.get("password_hash") or ""):
+                login_fail(key)
+                store.audit(username or "-", "admin.login.fail", "", mask_ip(self.client_ip()), "密码错误或账号不存在")
                 raise ApiError(401, "管理员账号或密码不正确")
+            login_clear(key)
             store.delete_expired_sessions(int(time.time()))
             token = self.create_session("admin", username)
             self.set_cookie(COOKIE_ADMIN, token, SESSION_SECONDS)
-            return {"ok": True, "admin": {"username": row["username"]}}
+            store.audit(username, "admin.login", "", mask_ip(self.client_ip()), "")
+            return {"ok": True, "admin": {"username": row["username"]},
+                    "mustChangePassword": admin_must_change(store, username)}
 
         if method == "GET" and path == "/api/admin/me":
-            return {"ok": True, "admin": {"username": self.require_admin()["username"]}}
+            a = self.require_admin()["username"]
+            return {"ok": True, "admin": {"username": a}, "mustChangePassword": admin_must_change(store, a)}
 
         if method == "POST" and path == "/api/admin/logout":
             tok = self.cookie_token(COOKIE_ADMIN)
@@ -851,20 +1134,62 @@ class AppHandler(SimpleHTTPRequestHandler):
                 raise ApiError(400, "新密码至少 8 位")
             if not verify_password(oldp, row.get("password_hash") or ""):
                 raise ApiError(400, "当前密码不正确")
+            if oldp == newp:
+                raise ApiError(400, "新密码不能与当前密码相同")
             store.update_admin_password(row["username"], hash_password(newp))
-            return {"ok": True}
+            # 改密后撤销该管理员的其他会话，避免旧会话继续可用
+            store.delete_user_other_sessions(row["username"], token_hash(self.cookie_token(COOKIE_ADMIN)), "admin")
+            store.audit(row["username"], "admin.password.change", row["username"], mask_ip(self.client_ip()), "已撤销其他会话")
+            return {"ok": True, "revokedOthers": True}
 
         # ---- 管理员：统计与账号管理 ----
         if method == "GET" and path == "/api/admin/stats":
             self.require_admin()
-            return compute_admin_stats(store.list_users(), store.list_states())
+            # 统计要全量扫一遍用户状态，加短暂缓存，避免每次刷新都重算
+            now = time.time()
+            cached = _STATS_CACHE.get("data")
+            if cached and now - float(_STATS_CACHE.get("at") or 0) <= STATS_TTL:
+                return cached
+            data = compute_admin_stats(store.list_users(), store.list_states())
+            _STATS_CACHE["at"] = now
+            _STATS_CACHE["data"] = data
+            return data
 
         if method == "GET" and path == "/api/admin/users":
             self.require_admin()
-            return {"ok": True, "users": list_admin_users(store.list_users(), store.list_states())}
+            users = list_admin_users(store.list_users(), store.list_states(),
+                                     disabled_usernames(store))
+            users = search_users(users, (query.get("q") or [""])[0])
+            now_ts = int(time.time())
+            for u in users:
+                u["sessions"] = count_sessions(store, "user", u["username"], now_ts)
+            total = len(users)
+            try:
+                page = max(1, int((query.get("page") or ["1"])[0]))
+            except Exception:
+                page = 1
+            try:
+                size = min(200, max(10, int((query.get("size") or ["50"])[0])))
+            except Exception:
+                size = 50
+            return {"ok": True, "total": total, "page": page, "size": size,
+                    "users": users[(page - 1) * size: page * size]}
+
+        if method == "GET" and path == "/api/admin/audit":
+            self.require_admin()
+            try:
+                limit = min(200, max(1, int((query.get("limit") or ["50"])[0])))
+            except Exception:
+                limit = 50
+            action = (query.get("action") or [""])[0]
+            rows = store.list_audit(limit, action)
+            items = [{"ts": r.get("ts"), "actor": r.get("actor") or "", "action": r.get("action") or "",
+                      "target": r.get("target") or "", "ip": r.get("ip") or "",
+                      "detail": r.get("detail") or ""} for r in rows]
+            return {"ok": True, "items": items}
 
         if method == "POST" and path == "/api/admin/users":
-            self.require_admin()
+            caller = self.require_admin()["username"]
             body = self.read_json()
             username = clean_username(body.get("username"))
             password = clean_password(body.get("password"))
@@ -876,10 +1201,12 @@ class AppHandler(SimpleHTTPRequestHandler):
             if store.find_user(username):
                 raise ApiError(409, "账号已存在")
             store.create_user(username, display, hash_password(password), now_iso())
+            store.audit(caller, "user.create", username, mask_ip(self.client_ip()), display or "")
+            invalidate_stats_cache()
             return {"ok": True, "user": {"username": username, "name": display or username, "mustChangePassword": True}}
 
         if method == "POST" and path == "/api/admin/users/import":
-            self.require_admin()
+            caller = self.require_admin()["username"]
             body = self.read_json()
             items = []
             if isinstance(body.get("users"), list):
@@ -905,31 +1232,80 @@ class AppHandler(SimpleHTTPRequestHandler):
                     items.append((parts[0], parts[1], parts[2] if len(parts) > 2 else ""))
             if len(items) > 5000:
                 raise ApiError(400, "单次最多导入 5000 个账号")
-            added, skipped, invalid, seen = [], [], [], set()
-            existing = {u["username"] for u in store.list_users()}
-            for raw_u, raw_p, raw_n in items:
-                username = clean_username(raw_u)
-                password = clean_password(str(raw_p or "").strip())
-                display = clean_display_name(raw_n)
-                if not username:
-                    invalid.append({"line": str(raw_u or "")[:30], "text": str(raw_u or "")[:60], "reason": "账号格式不正确"})
-                    continue
-                if not password:
-                    invalid.append({"line": username, "text": username, "reason": "初始密码至少 6 位"})
-                    continue
-                if username in seen:
-                    skipped.append({"username": username, "reason": "本次导入中重复"})
-                    continue
-                seen.add(username)
-                if username in existing:
-                    skipped.append({"username": username, "reason": "账号已存在"})
-                    continue
-                store.create_user(username, display, hash_password(password), now_iso())
-                added.append({"username": username, "name": display or username})
-            return {"ok": True, "added": added, "skipped": skipped, "invalid": invalid,
-                    "summary": {"added": len(added), "skipped": len(skipped), "invalid": len(invalid)}}
+            # 先全量校验（账号格式 / 密码长度 / 重复 / 已存在），一行都不写，避免失败时只写了一半
+            ready, skipped, invalid = prepare_items(items)
+            if not ready:
+                return {"ok": False, "committed": True, "added": [], "skipped": skipped, "invalid": invalid,
+                        "summary": {"added": 0, "skipped": len(skipped), "invalid": len(invalid)},
+                        "message": "没有可导入的有效行，未写入任何账号"}
+            created_at = now_iso()
+            rows = [{"username": r["username"], "name": r["name"],
+                     "password_hash": hash_password(r["password"])} for r in ready]
+            try:
+                written = store.create_users_bulk(rows, created_at)
+            except Exception as e:
+                store.audit(caller, "user.import.fail", "", mask_ip(self.client_ip()),
+                            "候选 %d 个，写入失败：%s" % (len(rows), str(e)[:120]))
+                raise ApiError(500, "导入失败，未写入任何账号：%s" % str(e)[:120])
+            added = [{"username": r["username"], "name": r["name"] or r["username"]} for r in ready[:written]]
+            partial = written < len(ready)
+            store.audit(caller, "user.import", "", mask_ip(self.client_ip()),
+                        "新增 %d，跳过 %d，失败 %d" % (written, len(skipped), len(invalid)))
+            invalidate_stats_cache()
+            out = {"ok": True, "committed": True, "added": added, "skipped": skipped, "invalid": invalid,
+                   "summary": {"added": written, "skipped": len(skipped), "invalid": len(invalid)}}
+            if partial:
+                out["message"] = "已写入 %d 个，剩余 %d 个写入失败，请检查后重试" % (written, len(ready) - written)
+            return out
+
+        # ---- 管理员：单账号操作 ----
+        if method == "POST" and re.match(r"^/api/admin/users/[^/]+/(disable|enable|reset-password|revoke-sessions)$", path):
+            caller = self.require_admin()["username"]
+            target = urllib.parse.unquote(path.split("/")[4])
+            op = path.rsplit("/", 1)[1]
+            target = clean_username(target)
+            if not target:
+                raise ApiError(400, "账号不正确")
+            if not store.find_user(target):
+                raise ApiError(404, "账号不存在")
+            ip = mask_ip(self.client_ip())
+            if op in ("disable", "enable"):
+                disabled = (op == "disable")
+                body = self.read_json() if disabled else {}
+                reason = str(body.get("reason") or "")[:60]
+                store.set_user_disabled(target, disabled, reason, now_iso())
+                invalidate_disabled_cache()
+                invalidate_stats_cache()
+                if disabled:
+                    store.delete_user_sessions("user", target)
+                store.audit(caller, "user.%s" % op, target, ip, reason)
+                return {"ok": True, "username": target, "disabled": disabled}
+            if op == "reset-password":
+                return self._admin_reset_password(store, caller, target, ip)
+            # revoke-sessions：把该账号所有会话踢下线，需要重新登录
+            store.delete_user_sessions("user", target)
+            store.audit(caller, "user.sessions.revoke", target, ip, "")
+            return {"ok": True, "username": target, "revoked": True}
 
         raise ApiError(404, "接口不存在")
+
+    def _admin_reset_password(self, store, caller, target, ip):
+        """管理员给用户重置密码：新密码可指定（≥6 位）或自动生成，用户下次登录须改密。"""
+        body = self.read_json()
+        pw = str(body.get("password") or "").strip()
+        generated = False
+        if pw:
+            pw = clean_password(pw)
+            if not pw:
+                raise ApiError(400, "新密码至少 6 位")
+        else:
+            pw = secrets.token_urlsafe(6)[:8]
+            generated = True
+        store.update_user_password(target, hash_password(pw))
+        store.set_must_change(target, True)
+        store.delete_user_sessions("user", target)
+        store.audit(caller, "user.password.reset", target, ip, "自动生成" if generated else "指定新密码")
+        return {"ok": True, "username": target, "password": pw, "generated": generated}
 
 
 def main():
@@ -949,9 +1325,26 @@ def main():
         raise SystemExit("存储初始化失败：%s" % e)
     if store.count_admins() == 0:
         au = (os.environ.get("ZYWKX_ADMIN_USER") or "admin").strip()
-        apw = os.environ.get("ZYWKX_ADMIN_PASS") or "admin123"
+        apw = (os.environ.get("ZYWKX_ADMIN_PASS") or "").strip()
+        generated = False
+        # 不再使用固定默认密码：未显式指定（或仍是 admin123 这类弱默认）就生成一次性随机密码
+        if not apw or apw in ("admin123", "admin", "123456"):
+            apw = secrets.token_urlsafe(9)[:12]
+            generated = True
         store.create_admin(au, hash_password(apw), now_iso())
-        print("已初始化管理员账号：%s / %s（请登录后台后立即修改密码）" % (au, apw), file=sys.stderr)
+        store.audit(au, "admin.bootstrap", au, "-", "自动生成初始密码" if generated else "环境变量指定初始密码")
+        banner = [
+            "",
+            "=" * 58,
+            "  已创建管理员账号（只显示这一次，请立即保存并在后台改密）",
+            "  账号：%s" % au,
+            "  初始密码：%s" % apw,
+            "  登录地址：/admin.html",
+            "  如需自定义初始密码：设置环境变量 ZYWKX_ADMIN_USER / ZYWKX_ADMIN_PASS",
+            "=" * 58,
+            "",
+        ]
+        print("\n".join(banner), file=sys.stderr, flush=True)
     server = ThreadingHTTPServer((args.host, args.port), AppHandler)
     server.store = store
     server.site_dir = site_dir

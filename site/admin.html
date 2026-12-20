@@ -140,10 +140,44 @@ footer.note{margin-top:14px;font-size:11px;color:#a29a8b;line-height:1.9}
 .acct-ta{width:100%;min-height:112px;border:1px solid var(--line);border-radius:10px;padding:8px 10px;
   font:12.5px/1.6 var(--sans);color:var(--ink);background:#fff;resize:vertical;margin-bottom:9px;outline:none}
 .acct-ta:focus{border-color:#c3b393;box-shadow:0 0 0 3px rgba(195,179,147,.16)}
+.acct-ta.masked{-webkit-text-security:disc;text-security:disc}
 .acct-row{display:flex;gap:7px;flex-wrap:wrap;align-items:center}
 .acct-row input{flex:1;min-width:88px;height:36px;margin-bottom:0;font-size:12.5px;border-radius:8px;padding:0 9px}
 .acct-box .btn.primary{width:auto;height:36px;padding:0 14px;font-size:13px}
-.tblwrap.small{max-height:280px}
+.tblwrap.small{max-height:340px}
+.acct-tools{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:10px}
+.acct-tools input{height:34px;margin-bottom:0;font-size:12.5px;border-radius:8px;padding:0 10px;max-width:220px}
+.acct-tools .spacer{flex:1}
+.pager{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--ink3);margin-top:10px;flex-wrap:wrap}
+.pager button{font-size:12px;padding:5px 10px;border-radius:8px;border:1px solid #dcd3c2;background:#fff;color:#5d5548;cursor:pointer;font-family:inherit}
+.pager button:hover:not(:disabled){background:#faf7f0}
+.pager button:disabled{opacity:.45;cursor:not-allowed}
+td.ops{white-space:nowrap}
+.opbtn{border:1px solid #e2d9c8;background:#fff;color:#6d6457;font-size:11px;border-radius:6px;padding:2px 7px;
+  cursor:pointer;font-family:inherit;margin-right:4px}
+.opbtn:hover{background:#f7f1e6;color:var(--accent);border-color:#d8c7a8}
+.opbtn.danger{color:#b23a2e}
+.opbtn.danger:hover{background:#fdf0ec}
+.opbtn:disabled{opacity:.5;cursor:not-allowed}
+.pill.stop{background:#fdeceb;color:#b23a2e}
+/* 审计 */
+.audit-list{display:flex;flex-direction:column;gap:5px;max-height:240px;overflow:auto}
+.audit-li{display:flex;gap:8px;font-size:11.5px;color:var(--ink2);align-items:baseline}
+.audit-li .t{color:var(--ink3);font-variant-numeric:tabular-nums;flex:0 0 auto;width:88px}
+.audit-li .a{flex:0 0 auto;color:#8a5a3a;background:#f6f0e4;border-radius:4px;padding:0 5px}
+.audit-li .a.bad{background:#fdeceb;color:#b23a2e}
+.audit-li .d{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* 弹窗 */
+.mask{position:fixed;inset:0;background:rgba(30,24,18,.42);display:flex;align-items:center;justify-content:center;
+  padding:18px;z-index:60}
+.mask[hidden]{display:none}
+.dlg{width:100%;max-width:380px;background:#fff;border-radius:16px;border:1px solid var(--line);
+  padding:20px 20px 16px;box-shadow:0 20px 60px rgba(60,44,28,.24)}
+.dlg h3{font-family:var(--serif);font-size:16px;margin:0 0 6px}
+.dlg p.dsc{font-size:11.5px;color:var(--ink3);line-height:1.7;margin:0 0 12px}
+.dlg .err{min-height:16px}
+.dlg .dlg-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:4px}
+.dlg .btn.primary{width:auto;height:38px;padding:0 16px}
 
 /* PWA 轻提示 */
 .atoast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,10px);background:#2b241c;color:#fff;
@@ -168,7 +202,7 @@ footer.note{margin-top:14px;font-size:11px;color:#a29a8b;line-height:1.9}
     <input id="pass" type="password" autocomplete="current-password" placeholder="密码">
     <button class="btn primary" id="btnLogin">登录</button>
     <div class="err" id="err"></div>
-    <div class="hint">管理员账号由服务端配置 · 请勿把此页地址公开分享</div>
+    <div class="hint">管理员账号由服务端配置 · 连续 5 次密码错误将锁定 10 分钟</div>
   </div>
 </div>
 
@@ -227,28 +261,70 @@ footer.note{margin-top:14px;font-size:11px;color:#a29a8b;line-height:1.9}
     <div class="acct-grid">
       <div class="acct-box">
         <h3>批量导入账号</h3>
-        <p>每行一个：<code>账号,初始密码,姓名（可选）</code>，支持逗号或 Tab 分隔；已存在的账号会跳过。初始密码登录后需修改。</p>
-        <textarea class="acct-ta" id="importText" placeholder="2026001,abc12345,张三&#10;2026002,def67890"></textarea>
-        <div class="acct-row"><button class="btn primary" id="btnImport" type="button">导入账号</button><span class="pill" id="importMsg"></span></div>
+        <p>每行一个：<code>账号,初始密码,姓名（可选）</code>，支持逗号或 Tab 分隔；已存在的账号会跳过。导入前先整体校验，全部通过才写入，中途失败不会留下半个批次。</p>
+        <textarea class="acct-ta masked" id="importText" placeholder="每行一个账号：账号,初始密码,姓名（可选）&#10;支持中英文逗号 / Tab / 空格分隔"></textarea>
+        <div class="acct-row">
+          <button class="btn primary" id="btnImport" type="button">导入账号</button>
+          <label class="pill" style="cursor:pointer;display:inline-flex;align-items:center;gap:5px">
+            <input type="checkbox" id="maskImport" checked style="width:auto;height:auto;margin:0"> 隐藏密码
+          </label>
+          <span class="pill" id="importMsg"></span>
+        </div>
       </div>
       <div class="acct-box">
         <h3>零散新增用户</h3>
         <p>为单个用户创建账号和初始密码，首次用初始密码登录后会提示到「我的」更新密码。</p>
         <div class="acct-row">
           <input id="newUser" placeholder="账号" maxlength="32" autocomplete="off">
-          <input id="newPass" placeholder="初始密码（≥6位）" maxlength="64" autocomplete="off">
+          <input id="newPass" type="password" placeholder="初始密码（≥6位）" maxlength="64" autocomplete="new-password">
           <input id="newName" placeholder="姓名（可选）" maxlength="20" autocomplete="off">
         </div>
         <div class="acct-row" style="margin-top:8px"><button class="btn primary" id="btnAddUser" type="button">新增用户</button><span class="pill" id="addMsg"></span></div>
       </div>
     </div>
-    <div class="tblwrap small" style="margin-top:12px"><table>
-      <thead><tr><th>账号</th><th>姓名</th><th>状态</th><th>进度</th><th>最后登录</th><th>创建时间</th></tr></thead>
+    <div class="acct-tools" style="margin-top:12px">
+      <input id="userSearch" placeholder="搜索账号 / 姓名" autocomplete="off">
+      <button class="btn ghost" id="btnSearch" type="button" style="height:34px;font-size:12.5px">搜索</button>
+      <button class="btn ghost" id="btnSearchClear" type="button" style="height:34px;font-size:12.5px">清空</button>
+      <span class="spacer"></span>
+      <span class="pill" id="userTip">—</span>
+    </div>
+    <div class="tblwrap small"><table>
+      <thead><tr><th>账号</th><th>姓名</th><th>状态</th><th>进度</th><th>在线</th><th>最后登录</th><th>创建时间</th><th>操作</th></tr></thead>
       <tbody id="usersTbody"></tbody>
     </table></div>
+    <div class="pager">
+      <button id="pgPrev" type="button">上一页</button>
+      <span id="pgInfo">第 1 / 1 页</span>
+      <button id="pgNext" type="button">下一页</button>
+      <span class="pill" id="pgSize">每页 50 个账号</span>
+    </div>
+  </section>
+
+  <section class="card" style="margin-top:12px">
+    <h2>操作审计 <span class="tag">管理员登录 / 改密 / 增删账号 / 停用 / 重置密码</span></h2>
+    <div class="audit-list" id="auditList"></div>
   </section>
 
   <footer class="note" id="note"></footer>
+</div>
+
+<div class="mask" id="pwdMask" hidden>
+  <div class="dlg">
+    <h3 id="pwdTitle">修改管理员密码</h3>
+    <p class="dsc" id="pwdDesc">改密成功后，其他设备上的管理员会话会立即失效。</p>
+    <label for="oldPwd">当前密码</label>
+    <input id="oldPwd" type="password" autocomplete="current-password" placeholder="当前密码">
+    <label for="newPwd">新密码（至少 8 位）</label>
+    <input id="newPwd" type="password" autocomplete="new-password" placeholder="新密码">
+    <label for="newPwd2">再次输入新密码</label>
+    <input id="newPwd2" type="password" autocomplete="new-password" placeholder="确认新密码">
+    <div class="err" id="pwdErr"></div>
+    <div class="dlg-acts">
+      <button class="btn ghost" id="pwdCancel" type="button">取消</button>
+      <button class="btn primary" id="pwdOk" type="button">确认修改</button>
+    </div>
+  </div>
 </div>
 
 <script>
@@ -307,18 +383,26 @@ async function doLogin(){
   if(!u || !p){ $("err").textContent = "请输入账号和密码"; return; }
   var b = $("btnLogin"); b.disabled = true; b.textContent = "登录中…";
   try{
-    await adminReq("POST", "/api/admin/login", { username: u, password: p });
+    var r = await adminReq("POST", "/api/admin/login", { username: u, password: p });
     b.disabled = false; b.textContent = "登录";
     $("pass").value = "";
-    showDash();
-    loadStats();
-    loadUsers();
-    clearInterval(tmr);
-    tmr = setInterval(function(){ if(!document.hidden){ loadStats(true); } }, 60000);
+    enterDash(r);
   }catch(e){
     b.disabled = false; b.textContent = "登录";
-    $("err").textContent = e.status === 401 ? "账号或密码不正确" : (e.message || "登录失败，请检查网络");
+    $("err").textContent = e.status === 401 ? "账号或密码不正确"
+      : (e.status === 429 ? (e.message || "失败次数过多，请稍后再试")
+      : (e.message || "登录失败，请检查网络"));
   }
+}
+function enterDash(r){
+  showDash();
+  loadStats();
+  loadUsers(1);
+  loadAudit();
+  clearInterval(tmr);
+  tmr = setInterval(function(){ if(!document.hidden){ loadStats(true); } }, 60000);
+  // 初始密码（自动生成或环境变量指定）首次登录强制改密
+  if(r && r.mustChangePassword) openPwdDialog(true);
 }
 async function doLogout(){
   clearInterval(tmr);
@@ -529,27 +613,57 @@ function renderWrong(list){
   }).join("") : '<div class="empty">暂无错题记录</div>';
 }
 
-async function changePwd(){
-  var oldP = prompt("请输入当前管理员密码：");
-  if(oldP === null) return;
-  var newP = prompt("请输入新管理员密码（至少 8 位）：");
-  if(newP === null) return;
-  if(!newP || newP.length < 8){ alert("新密码至少 8 位"); return; }
+/* ---------- 改密弹窗 ---------- */
+var pwdRequired = false;
+function openPwdDialog(required){
+  pwdRequired = !!required;
+  $("pwdTitle").textContent = required ? "首次登录请修改初始密码" : "修改管理员密码";
+  $("pwdDesc").textContent = required
+    ? "当前仍在使用初始密码。设置新密码后才能继续使用后台，改密后其他会话立即失效。"
+    : "改密成功后，其他设备上的管理员会话会立即失效。";
+  $("pwdCancel").hidden = !!required;
+  $("oldPwd").value = ""; $("newPwd").value = ""; $("newPwd2").value = "";
+  $("pwdErr").textContent = "";
+  $("pwdMask").hidden = false;
+  setTimeout(function(){ $("oldPwd").focus(); }, 30);
+}
+function closePwdDialog(){
+  if(pwdRequired){ toast("请先修改初始密码"); return; }
+  $("pwdMask").hidden = true;
+}
+async function submitPwd(){
+  var op = $("oldPwd").value, np = $("newPwd").value, np2 = $("newPwd2").value;
+  $("pwdErr").textContent = "";
+  if(!op || !np){ $("pwdErr").textContent = "请填写当前密码和新密码"; return; }
+  if(np.length < 8){ $("pwdErr").textContent = "新密码至少 8 位"; return; }
+  if(np !== np2){ $("pwdErr").textContent = "两次输入的新密码不一致"; return; }
+  if(np === op){ $("pwdErr").textContent = "新密码不能与当前密码相同"; return; }
+  var b = $("pwdOk"); b.disabled = true; b.textContent = "提交中…";
   try{
-    await adminReq("POST", "/api/admin/change-password", { oldPassword: oldP, newPassword: newP });
-    alert("管理员密码已更新，下次请用新密码登录");
+    await adminReq("POST", "/api/admin/change-password", { oldPassword: op, newPassword: np });
+    $("pwdMask").hidden = true;
+    pwdRequired = false;
+    toast("密码已更新，其他会话已失效");
+    loadAudit();
   }catch(e){
-    alert(e.message || "修改失败，请稍后重试");
+    if(e.status === 401){ $("pwdMask").hidden = true; showLogin(); return; }
+    $("pwdErr").textContent = e.message || "修改失败，请稍后重试";
+  }finally{
+    b.disabled = false; b.textContent = "确认修改";
   }
 }
 
 /* ---------- accounts ---------- */
 var latestUsers = [], usersReloadTimers = [];
-async function loadUsers(){
+var userPage = 1, userTotal = 0, userPageSize = 50, userQuery = "";
+async function loadUsers(page){
+  if(page) userPage = Math.max(1, page);
+  var qs = "?page=" + userPage + "&size=" + userPageSize + "&q=" + encodeURIComponent(userQuery);
   try{
-    var r = await adminReq("GET", "/api/admin/users");
+    var r = await adminReq("GET", "/api/admin/users" + qs);
     latestUsers = r.users || [];
-    renderUsers(latestUsers);
+    userTotal = Number(r.total || latestUsers.length);
+    renderUsers();
   }catch(e){
     if(e.status === 401) showLogin();
   }
@@ -560,30 +674,71 @@ function mergeUsers(items){
   var seen = {}, now = new Date().toISOString(), out = [];
   items.forEach(function(it){
     var u = it && it.username; if(!u || seen[u]) return; seen[u] = 1;
-    out.push({ username: u, name: it.name || it.displayName || "", mustChangePassword: it.mustChangePassword !== false,
-               created_at: now, last_login_at: null, has_state: false, practiced: 0, answered: 0, updated_at: null });
+    out.push({ username: u, name: it.name || it.displayName || "", mustChangePassword: true, disabled: false,
+               sessions: 0, created_at: now, last_login_at: null, has_state: false, practiced: 0, answered: 0, updated_at: null });
   });
   latestUsers.forEach(function(u){ if(u && !seen[u.username]){ seen[u.username] = 1; out.push(u); } });
   latestUsers = out;
-  renderUsers(latestUsers);
+  userTotal = userTotal + items.length;
+  renderUsers();
 }
 function reloadUsersSoon(){
   usersReloadTimers.forEach(function(t){ clearTimeout(t); });
-  usersReloadTimers = [1800, 3600].map(function(ms){ return setTimeout(loadUsers, ms); });
+  usersReloadTimers = [1800, 3600].map(function(ms){ return setTimeout(function(){ loadUsers(); }, ms); });
 }
-function renderUsers(list){
-  $("acctCount").textContent = list.length + " 个账号";
+function renderUsers(){
+  var list = latestUsers || [];
+  var pages = Math.max(1, Math.ceil(userTotal / userPageSize));
+  if(userPage > pages) userPage = pages;
+  $("acctCount").textContent = userTotal + " 个账号";
+  $("userTip").textContent = userQuery ? ("筛选「" + userQuery + "」· 共 " + userTotal + " 个") : ("共 " + userTotal + " 个账号");
+  $("pgInfo").textContent = "第 " + userPage + " / " + pages + " 页";
+  $("pgPrev").disabled = userPage <= 1;
+  $("pgNext").disabled = userPage >= pages;
+  $("pgSize").textContent = "每页 " + userPageSize + " 个账号";
   $("usersTbody").innerHTML = list.length ? list.map(function(u){
-    var st = u.mustChangePassword ? '<span class="pill warn">待改密</span>' : '<span class="pill ok">正常</span>';
+    var st = u.disabled ? '<span class="pill stop">已停用</span>'
+      : (u.mustChangePassword ? '<span class="pill warn">待改密</span>' : '<span class="pill ok">正常</span>');
+    var ops = '<button class="opbtn' + (u.disabled ? '' : ' danger') + '" data-act="toggle" data-u="' + esc(u.username) + '" data-d="' + (u.disabled ? '1' : '0') + '">'
+      + (u.disabled ? '启用' : '停用') + '</button>'
+      + '<button class="opbtn" data-act="reset" data-u="' + esc(u.username) + '">重置密码</button>'
+      + '<button class="opbtn" data-act="revoke" data-u="' + esc(u.username) + '"' + (u.sessions ? '' : ' disabled') + '>强制下线</button>';
     return '<tr><td><b>' + esc(u.username) + '</b></td><td>' + (esc(u.name) || '—') + '</td><td>' + st + '</td>' +
            '<td>' + (u.has_state ? ('已练 ' + num(u.practiced) + ' 题') : '—') + '</td>' +
-           '<td>' + fmtTime(u.last_login_at) + '</td><td>' + fmtTime(u.created_at) + '</td></tr>';
-  }).join("") : '<tr><td colspan="6" class="empty">暂无账号</td></tr>';
+           '<td>' + (u.sessions ? (u.sessions + ' 台') : '—') + '</td>' +
+           '<td>' + fmtTime(u.last_login_at) + '</td><td>' + fmtTime(u.created_at) + '</td>' +
+           '<td class="ops">' + ops + '</td></tr>';
+  }).join("") : '<tr><td colspan="8" class="empty">' + (userQuery ? '没有匹配的账号' : '暂无账号') + '</td></tr>';
 }
 function setMsg(id, text, cls){
   var el = $(id);
   el.className = "pill" + (cls ? " " + cls : "");
   el.textContent = text || "";
+}
+async function userAct(username, act, disabled){
+  try{
+    if(act === "toggle"){
+      if(!disabled && !confirm("确定停用账号「" + username + "」？停用后该账号无法登录，现有会话会被踢下线。")) return;
+      var reason = "";
+      if(!disabled){ reason = prompt("停用原因（可选）：", "") || ""; }
+      await adminReq("POST", "/api/admin/users/" + encodeURIComponent(username) + "/" + (disabled ? "enable" : "disable"),
+                     disabled ? {} : { reason: reason });
+      toast(disabled ? "已启用 " + username : "已停用 " + username);
+    }else if(act === "reset"){
+      if(!confirm("重置「" + username + "」的密码？系统会生成新的初始密码，用户下次登录必须改密，旧会话立即失效。")) return;
+      var r = await adminReq("POST", "/api/admin/users/" + encodeURIComponent(username) + "/reset-password", {});
+      alert("已重置「" + username + "」的密码\n\n新初始密码：" + r.password + "\n\n请把该密码发给学生，并提醒首次登录后修改。");
+    }else if(act === "revoke"){
+      if(!confirm("让「" + username + "」的所有登录会话立即失效？用户需要重新登录。")) return;
+      await adminReq("POST", "/api/admin/users/" + encodeURIComponent(username) + "/revoke-sessions", {});
+      toast("已强制 " + username + " 下线");
+    }
+    loadUsers();
+    loadAudit();
+  }catch(e){
+    if(e.status === 401){ showLogin(); return; }
+    toast(e.message || "操作失败");
+  }
 }
 async function importUsers(){
   var txt = ($("importText").value || "").trim();
@@ -592,8 +747,9 @@ async function importUsers(){
   try{
     var r = await adminReq("POST", "/api/admin/users/import", { text: txt });
     var sp = r.summary || {};
-    setMsg("importMsg", "新增 " + num(sp.added) + " · 跳过 " + num(sp.skipped) + " · 失败 " + num(sp.invalid), sp.added ? "ok" : (sp.invalid ? "warn" : ""));
-    if(sp.added){ $("importText").value = ""; mergeUsers(r.added || []); reloadUsersSoon(); }
+    setMsg("importMsg", (r.message ? r.message + " · " : "") + "新增 " + num(sp.added) + " · 跳过 " + num(sp.skipped) + " · 失败 " + num(sp.invalid),
+           sp.added ? "ok" : (sp.invalid ? "warn" : ""));
+    if(sp.added){ $("importText").value = ""; mergeUsers(r.added || []); reloadUsersSoon(); loadAudit(); }
     if(sp.invalid && r.invalid && r.invalid.length){
       alert("以下行未导入：\n" + r.invalid.slice(0, 6).map(function(x){ return x.line + "：" + x.reason; }).join("\n"));
     }
@@ -612,7 +768,7 @@ async function addUser(){
     var r = await adminReq("POST", "/api/admin/users", { username: u, password: p, displayName: n });
     setMsg("addMsg", "已新增 " + r.user.username, "ok");
     $("newUser").value = ""; $("newPass").value = ""; $("newName").value = "";
-    mergeUsers([r.user]); reloadUsersSoon();
+    mergeUsers([r.user]); reloadUsersSoon(); loadAudit();
   }catch(e){
     if(e.status === 401){ showLogin(); return; }
     setMsg("addMsg", e.message || "新增失败", "warn");
@@ -621,16 +777,58 @@ async function addUser(){
   }
 }
 
+/* ---------- 审计 ---------- */
+var ACT_LABEL = {
+  "admin.login": "登录", "admin.login.fail": "登录失败", "admin.password.change": "改密",
+  "admin.bootstrap": "初始化", "user.create": "新增账号", "user.import": "批量导入",
+  "user.import.fail": "导入失败", "user.disable": "停用", "user.enable": "启用",
+  "user.password.reset": "重置密码", "user.sessions.revoke": "强制下线"
+};
+async function loadAudit(){
+  try{
+    var r = await adminReq("GET", "/api/admin/audit?limit=30");
+    var list = r.items || [];
+    $("auditList").innerHTML = list.length ? list.map(function(x){
+      var bad = /fail/.test(x.action);
+      var label = ACT_LABEL[x.action] || x.action;
+      var who = [x.actor, x.target && x.target !== x.actor ? "→ " + x.target : "", x.ip, x.detail]
+        .filter(Boolean).join(" · ");
+      return '<div class="audit-li"><span class="t">' + fmtTime(x.ts) + '</span>' +
+             '<span class="a' + (bad ? ' bad' : '') + '">' + esc(label) + '</span>' +
+             '<span class="d" title="' + esc(who) + '">' + esc(who) + '</span></div>';
+    }).join("") : '<div class="empty">暂无操作记录</div>';
+  }catch(e){
+    if(e.status === 401){ showLogin(); return; }
+    $("auditList").innerHTML = '<div class="empty">审计记录读取失败</div>';
+  }
+}
+
 /* ---------- bind ---------- */
 $("btnLogin").addEventListener("click", doLogin);
 $("pass").addEventListener("keydown", function(e){ if(e.key === "Enter") doLogin(); });
 $("user").addEventListener("keydown", function(e){ if(e.key === "Enter") $("pass").focus(); });
-$("btnRefresh").addEventListener("click", function(){ loadStats(false); loadUsers(); });
-$("btnPwd").addEventListener("click", changePwd);
+$("btnRefresh").addEventListener("click", function(){ loadStats(false); loadUsers(); loadAudit(); });
+$("btnPwd").addEventListener("click", function(){ openPwdDialog(false); });
 $("btnOut").addEventListener("click", doLogout);
 $("btnImport").addEventListener("click", importUsers);
 $("btnAddUser").addEventListener("click", addUser);
 $("newPass").addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); addUser(); } });
+$("maskImport").addEventListener("change", function(){
+  $("importText").classList.toggle("masked", this.checked);
+});
+$("userSearch").addEventListener("keydown", function(e){ if(e.key === "Enter"){ userQuery = this.value.trim(); loadUsers(1); } });
+$("btnSearch").addEventListener("click", function(){ userQuery = $("userSearch").value.trim(); loadUsers(1); });
+$("btnSearchClear").addEventListener("click", function(){ $("userSearch").value = ""; userQuery = ""; loadUsers(1); });
+$("pgPrev").addEventListener("click", function(){ if(userPage > 1) loadUsers(userPage - 1); });
+$("pgNext").addEventListener("click", function(){ loadUsers(userPage + 1); });
+$("usersTbody").addEventListener("click", function(e){
+  var btn = e.target.closest("button[data-act]");
+  if(!btn || btn.disabled) return;
+  userAct(btn.getAttribute("data-u"), btn.getAttribute("data-act"), btn.getAttribute("data-d") === "1");
+});
+$("pwdOk").addEventListener("click", submitPwd);
+$("pwdCancel").addEventListener("click", closePwdDialog);
+$("newPwd2").addEventListener("keydown", function(e){ if(e.key === "Enter"){ e.preventDefault(); submitPwd(); } });
 window.addEventListener("resize", function(){
   if(!$("dash").hidden && lastDaily) drawDaily(lastDaily);
 });
@@ -697,11 +895,8 @@ function toast(msg){
     $("subtitle").textContent = BANKS.map(function(b){ return b.name; }).join(" · ") + " · " + num(TOTAL_Q) + " 题";
   }catch(e){}
   try{
-    await adminReq("GET", "/api/admin/me");
-    showDash();
-    loadStats();
-    loadUsers();
-    tmr = setInterval(function(){ if(!document.hidden){ loadStats(true); } }, 60000);
+    var r = await adminReq("GET", "/api/admin/me");
+    enterDash(r);
   }catch(e){
     showLogin();
   }

@@ -53,8 +53,9 @@ meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTi
 - **接口**：
   - 用户：`POST /api/user/login`、`GET /api/user/me`、`POST /api/user/logout`、`POST /api/user/change-password`
   - 进度：`GET /api/state`、`PUT /api/state`（body 带 `baseRev`；原子校验并 `rev+1`；版本不一致返回 **409** + 云端 `state`/`rev`）
-  - 管理：`POST /api/admin/login|logout|change-password`、`GET /api/admin/me|stats|users`、`POST /api/admin/users`、`POST /api/admin/users/import`
+  - 管理：`POST /api/admin/login|logout|change-password`、`GET /api/admin/me|stats|users|audit`、`POST /api/admin/users`、`POST /api/admin/users/import`、`POST /api/admin/users/:name/disable|enable|reset-password|revoke-sessions`
   - `GET /api/health`（含 `store` 字段）
+- **后台安全约定（v3.5.0）**：管理员首次启动**不写死默认密码**，自动生成一次性随机密码只打印到启动日志一次（`ZYWKX_ADMIN_PASS` 可覆盖，`admin123` 等弱默认值会被拒绝）；初始化写 `audit_log` 的 `admin.bootstrap`，`admin_must_change()` 据此判定「待改密」，后台弹出不可取消的改密弹窗。管理员与用户登录都按「IP+账号」限速（`LOGIN_MAX_FAILS=5` / `LOGIN_LOCK=600`，返回 429）；管理员改密后用 `delete_user_other_sessions` 撤销其他会话。`user_flags`（停用）、`audit_log`（审计）是新增表，不改 `users/admins`；云库需执行 `migrations/20261220_admin_hardening.sql`，未建表时审计写入被吞、停用名单为空，服务仍可用。批量导入走 `prepare_items()` 全量校验 + `create_users_bulk()`（SQLite 单事务，Supabase 逐条并如实回报部分成功）；`/api/admin/users` 支持 `q/page/size` 与有效会话数，`/api/admin/stats` 有 30 秒缓存（写操作后 `invalidate_stats_cache()`）。
 - **进度同步**：`PUT /api/state` 用 `baseRev` 乐观并发；SQLite 用 `BEGIN IMMEDIATE` 事务；Supabase 调用数据库函数 `save_quiz_state(p_owner_id, p_owner_name, p_state, p_base_rev, p_updated_at)` 在库内原子判断（`SECURITY DEFINER`，仅 `service_role` 可执行）。**不要改回「先 GET 再 PUT」**，云端读有延迟。
 - **题库**：`app/build.py` 的 `BANKS` 配置：`waike` 1325、`neike_xt` 2341、`neike_xt_a2` 1366。虚拟分库 id 形如 `父库@分库名`（`BANK_MAP`），`fimg` 标记缺图题。
 
