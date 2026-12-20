@@ -25,6 +25,7 @@ function render(){
   if(st.tab === "marks"){ view.innerHTML = marksHTML(); bindMarks(); return; }
   if(st.tab === "me"){ view.innerHTML = meHTML(); bindMe(); return; }
   if(st.tab === "wrong"){ view.innerHTML = wrongHTML(); bindWrong(); return; }
+  if(st.tab === "practice" && st.settings && st.settings.memo){ view.innerHTML = memoHTML(); bindMemo(); return; }
   if(st.cur == null && !st.review && st.queue.length){ serveNext(); return; }
   if(st.cur == null){ view.innerHTML = endHTML(); bindEnd(); return; }
   view.innerHTML = questionHTML();
@@ -122,7 +123,9 @@ function questionHTML(){
   // 上一题回看：快照来自内存缓存，最多回退 5 题
   var backBtn = '<button class="btn ghost" id="btnBack" type="button"' + (histBack.length ? "" : " disabled") + '>上一题<span class="kbd">←</span></button>';
   var fwdBtn = histFwd.length ? '<button class="btn ghost" id="btnFwd" type="button">回到最新</button>' : '';
+  var memoBtn = '<button class="btn ghost" id="btnMemo" type="button">背题模式</button>';
   if(!st.revealed){
+    actions += memoBtn;
     actions += backBtn;
     if(fast){
       actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交'
@@ -138,6 +141,7 @@ function questionHTML(){
                + (st.review.kind === "topic" ? "专项" : st.review.kind === "single" ? "单题" : st.review.kind === "marked" ? "收藏" : "重练") + '</button>';
     }
   }else{
+    actions += memoBtn;
     actions += backBtn;
     actions += '<button class="btn primary" id="btnNext">' + (histFwd.length ? "回到最新" : "下一题") + '<span class="kbd">Enter</span></button>';
     if(st.review){
@@ -190,6 +194,88 @@ function feedbackHTML(q){
        +   aiNote
        +   aiBlock
        + '</div>';
+}
+function memoHTML(){
+  var ids = memoList();
+  if(!ids.length){
+    return '<div class="card"><div class="sec">背题模式</div>'
+         + '<div class="shade">这个题库还没有加载题目，先回题库页选一个题库再进来背。</div>'
+         + '<div class="actions"><button class="btn ghost" id="btnMemoOff" type="button">退出背题</button></div></div>';
+  }
+  var pos = ids.indexOf(st.memoId);
+  if(pos < 0){ st.memoId = ids[0]; pos = 0; }
+  var q = byId.get(st.memoId);
+  if(!q){
+    return '<div class="card"><div class="sec">背题模式</div>'
+         + '<div class="shade">题目读取失败，请退出背题后重新进入题库。</div>'
+         + '<div class="actions"><button class="btn ghost" id="btnMemoOff" type="button">退出背题</button></div></div>';
+  }
+  var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
+  var meta = '<span class="pill hot">背题模式</span>'
+    + '<span class="pill">题库 ' + q.no + '</span>'
+    + '<span class="pill dim">第 ' + (pos + 1) + ' / ' + ids.length + ' 题</span>';
+  if(q.fimg) meta += '<span class="pill fig">⚠ 缺图</span>';
+  meta += '<button class="linkbtn" id="btnReport" type="button">报错</button>';
+  var _mk = !!(st.marks && st.marks[q.id]);
+  meta += '<button class="linkbtn star' + (_mk ? ' on' : '') + '" id="btnMark" type="button">'
+        + (_mk ? '★ 已收藏' : '☆ 收藏') + '</button>';
+  meta += '<span class="right">答案已标出</span>';
+
+  var opts = "";
+  for(var i=0;i<q.options.length;i++){
+    var right = (i === q.answer);
+    var cls = "opt locked" + (right ? " ok" : " dim");
+    opts += '<div class="' + cls + '" data-i="' + i + '">'
+          +   '<span class="l">' + LETTERS[i] + '</span>'
+          +   '<span class="t">' + esc(q.options[i]) + '</span>'
+          +   (right ? '<span class="mark">✓</span>' : '')
+          + '</div>';
+  }
+
+  var ex = q.ex ? q.ex : '本题答案为 <em>' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</em>。可结合教材相应章节对照记忆。';
+  var aiBlock = aiReady()
+    ? '<div class="aiwrap"><button class="btn ghost sm" id="btnAI" type="button">✨ AI 增强解析</button>'
+      + '<div class="aiout" id="aiOut" hidden></div></div>'
+    : '';
+  var fb = '<div class="fb">'
+    + '<div class="verdict ok"><span class="ico">✓</span>正确答案 ' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</div>'
+    + '<div class="ex"><div class="exh">解 析</div><div class="ext">' + ex + '</div></div>'
+    + aiBlock
+    + '<div class="shade" style="margin-top:12px">背题模式只按题号翻题看答案，不计入已练题数与正确率。想真正做一遍可点「背完这题」。</div>'
+    + '</div>';
+
+  var actions = '<button class="btn ghost" id="btnMemoPrev" type="button"' + (pos <= 0 ? " disabled" : "") + '>上一题<span class="kbd">←</span></button>'
+    + '<button class="btn primary" id="btnMemoNext" type="button">下一题<span class="kbd">Enter</span></button>'
+    + '<button class="btn ghost" id="btnMemoQuiz" type="button">背完这题</button>'
+    + '<button class="btn ghost" id="btnMemoOff" type="button">退出背题</button>';
+
+  return '<div class="card">'
+    + '<div class="qmeta">' + meta + '</div>'
+    + (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，建议对照教材原图背。</div>' : '')
+    + '<div class="stem">' + esc(stem) + '</div>'
+    + '<div class="opts">' + opts + '</div>'
+    + '<div class="actions">' + actions + '</div>'
+    + fb
+    + '</div>';
+}
+function bindMemo(){
+  var pv = document.getElementById("btnMemoPrev");
+  if(pv) pv.addEventListener("click", function(){ memoGo(-1); });
+  var nx = document.getElementById("btnMemoNext");
+  if(nx) nx.addEventListener("click", function(){ memoGo(1); });
+  var off = document.getElementById("btnMemoOff");
+  if(off) off.addEventListener("click", memoClose);
+  var qz = document.getElementById("btnMemoQuiz");
+  if(qz) qz.addEventListener("click", memoQuizThis);
+  var rp = document.getElementById("btnReport");
+  if(rp) rp.addEventListener("click", function(){ if(st.memoId != null) openReport(st.memoId); });
+  var mk = document.getElementById("btnMark");
+  if(mk) mk.addEventListener("click", function(){ if(st.memoId != null) toggleMark(st.memoId); });
+  var ai = document.getElementById("btnAI");
+  if(ai) ai.addEventListener("click", function(){
+    if(st.memoId == null) return;
+    runAI(byId.get(st.memoId), ai.textContent.indexOf("重新生成") >= 0);
+  });
 }
 function endHTML(){
   var answered = st.stats.answered, correct = st.stats.correct, passed = st.stats.passed;

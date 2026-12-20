@@ -63,6 +63,7 @@ function normalizeSettings(raw){
   return {
     goal: goal,
     srs: !!s.srs,
+    memo: !!s.memo,
     instant: !!s.instant,
     autoNext: !!s.autoNext,
     wrongTopic: (typeof t === "string") ? t : "",
@@ -231,6 +232,7 @@ function normalizeState(raw){
   s.v = 2;
   s.rev = Math.max(0, Number(s.rev) || 0);
   s.nickname = (typeof s.nickname === "string") ? s.nickname.slice(0, 12) : "";
+  s.memoId = Math.max(0, Number(s.memoId) || 0);
   s.settings = normalizeSettings(s.settings);
   s.ai = normalizeAiState(s.ai);
   return s;

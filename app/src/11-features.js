@@ -619,6 +619,9 @@ function meHTML(){
         + '<div class="set-row set-sub"><div><b>答对自动下一题</b>'
         + '<small>仅极速模式生效：答对后短暂停留自动进入下一题；答错与「不会」仍停在本题看解析</small></div>'
         + '<label class="switch"><input type="checkbox" id="autoNextSwitch"' + (st.settings && st.settings.autoNext ? ' checked' : '') + '><i></i></label></div>'
+        + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>背题模式</b>'
+        + '<small>直接标出正确答案并按题号顺序翻题看解析，不计入已练题数与正确率；练习页操作区也有「背题模式」按钮可随时进出</small></div>'
+        + '<label class="switch"><input type="checkbox" id="memoSwitch"' + (st.settings && st.settings.memo ? ' checked' : '') + '><i></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>错题间隔复习</b>'
         + '<small>开启后，错题会按 1 / 2 / 4 / 7 / 15 天自动回到练习队列</small></div>'
         + '<label class="switch"><input type="checkbox" id="srsSwitch"' + (st.settings && st.settings.srs ? ' checked' : '') + '><i></i></label></div>'
@@ -766,6 +769,11 @@ function bindMe(){
     st.settings.autoNext = !!an.checked;
     save();
     toast(an.checked ? "答对后将自动进入下一题" : "已关闭答对自动下一题");
+  });
+  var mo = gel("memoSwitch");
+  if(mo) mo.addEventListener("change", function(){
+    if(mo.checked){ memoOpen(); toast("背题模式已开启"); }
+    else { memoClose(); toast("已退出背题模式"); }
   });
   var rb = gel("resetBank");
   if(rb) rb.addEventListener("change", function(){

@@ -540,6 +540,27 @@ function runSelfTest(){
     for(var _rj = 0; _rj < 7; _rj++){ if(goBack()) _nBack++; }
     ok(_nBack === HIST_MAX, "回看最多回退 5 题", "n=" + _nBack);
     ok(document.getElementById("btnBack") != null, "答题页渲染出「上一题」按钮");
+    // 21) 背题模式：标出正确答案、按题号翻题、不改练习进度
+    clearHist();
+    st = freshState();
+    QS = _fake; TOTAL = _fake.length;
+    byId = new Map(_fake.map(function(q){ return [q.id, q]; }));
+    st.settings = normalizeSettings({ memo: true });
+    st.tab = "practice";
+    st.memoId = 0;
+    render();
+    ok(!!st.settings.memo, "背题模式开关已归一化");
+    ok(document.querySelectorAll("#view .opt.ok").length === 1, "背题模式标出 1 个正确答案");
+    ok(document.getElementById("btnMemoNext") != null && document.getElementById("btnSubmit") == null, "背题页有「下一题」且无提交按钮");
+    var _muN = st.used.length, _maN = st.stats.answered;
+    var _mmN = Object.keys(st.mistakes).length, _mcN = st.cur, _miN = st.memoId;
+    memoGo(1);
+    ok(st.memoId !== _miN, "背题模式可翻到下一题");
+    memoGo(-1);
+    ok(st.memoId === _miN, "背题模式可翻回上一题");
+    ok(st.used.length === _muN && st.stats.answered === _maN && st.cur === _mcN
+       && Object.keys(st.mistakes).length === _mmN, "背题模式不改练习进度与统计");
+    st.settings.memo = false;
     clearHist();
     QS = _qs0; TOTAL = _total0; byId = _byId0;
   }catch(e){

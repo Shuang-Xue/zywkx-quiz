@@ -57,6 +57,7 @@ function serializeState(){
     rev: Math.max(0, Number(st.rev) || 0),
     activeBank: st.activeBank,
     nickname: st.nickname,
+    memoId: Math.max(0, Number(st.memoId) || 0),
     settings: st.settings,
     ai: normalizeAiState(st.ai),
     banks: banks
@@ -136,6 +137,7 @@ function newRound(){
   st.nickname = keepNick;
   st.settings = keepSet;
   st.tab = "practice";
+  st.memoId = 0;
   clearHist();
   save();
   serveNext();
@@ -157,6 +159,7 @@ async function switchBank(id){
   if(!st.banks[id]) st.banks[id] = freshBankState();
   BANK_FIELDS.forEach(function(k){ st[k] = st.banks[id][k]; });
   if(st.tab === "banks") st.tab = "practice";
+  st.memoId = 0;                          // 背题位置按题库计算，切库归零
   clearHist();                            // 跨题库的快照指向别的题号，不能留
   // 数据是后加载的：若队列为空且无历史，则补一份（跳过缺图题）
   if((!st.queue || !st.queue.length) && !(st.used && st.used.length)){
@@ -201,7 +204,7 @@ function resetBankProgress(id){
   fresh.tab = isActive ? st.tab : "banks";
   if(!st.banks) st.banks = {};
   st.banks[id] = fresh;
-  if(isActive){ BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; }); clearHist(); }
+  if(isActive){ BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; }); st.memoId = 0; clearHist(); }
   return fresh.queue.length;
 }
 /* ---------- 上一题回看（内存缓存，最多回退 5 题） ---------- */
@@ -291,6 +294,52 @@ function serveNext(){
     }
   }
   save(); render();
+}
+/* ---------- 背题模式：按题号顺序翻题，直接给出正确选项与解析，不计正确率 ---------- */
+function memoOrder(){
+  var list = QS.filter(function(x){ return !x.fimg; });
+  list.sort(function(a, b){ return (Number(a.no) || 0) - (Number(b.no) || 0); });
+  return list;
+}
+function memoList(){
+  return memoOrder().map(function(x){ return x.id; });
+}
+function memoIndex(){
+  var ids = memoList();
+  return (st && st.memoId != null) ? ids.indexOf(st.memoId) : -1;
+}
+function memoGo(step){
+  var ids = memoList();
+  if(!ids.length) return false;
+  var i = ids.indexOf(st.memoId);
+  i = (i < 0) ? 0 : i + step;
+  if(i < 0) i = 0;
+  if(i >= ids.length) i = ids.length - 1;
+  st.memoId = ids[i];
+  clearAutoNext();
+  save(); render();
+  if(padRAF) padHighlight();
+  return true;
+}
+/* 进入背题模式：定位到当前题（没有就从头），不动队列与作答状态 */
+function memoOpen(){
+  clearHist();
+  if(!byId.has(st.memoId)) st.memoId = (st.cur != null) ? st.cur : (memoList()[0] || 0);
+  st.settings.memo = true;
+  clearAutoNext();
+  save(); render();
+}
+function memoClose(){
+  st.settings.memo = false;
+  clearAutoNext();
+  save(); render();
+}
+/* 背完这题：退出背题，把这道题放进单题练习真实作答一次 */
+function memoQuizThis(){
+  if(st.memoId == null) return;
+  var id = st.memoId;
+  st.settings.memo = false;
+  reviewOne(id, "single");
 }
 /* 极速模式「答对自动下一题」：停留片刻展示判分与解析后再切题 */
 var autoNextTimer = null;

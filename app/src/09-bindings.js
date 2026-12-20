@@ -16,6 +16,8 @@ function bindQuestion(){
   if(bk) bk.addEventListener("click", goBack);
   var fw = document.getElementById("btnFwd");
   if(fw) fw.addEventListener("click", goForward);
+  var mm = document.getElementById("btnMemo");
+  if(mm) mm.addEventListener("click", memoOpen);
   var qq = document.getElementById("btnQuit");
   if(qq) qq.addEventListener("click", quitReview);
   var rp = document.getElementById("btnReport");
@@ -83,7 +85,16 @@ document.addEventListener("keydown", function(e){
   if(!currentUser) return;
   if(document.querySelector(".modal:not([hidden])")) return;
   if(e.metaKey || e.ctrlKey || e.altKey) return;
-  if(st.tab !== "practice" || st.cur == null) return;
+  if(st.tab !== "practice") return;
+  // 背题模式：→ / Enter 下一题，← 上一题，N 背完这题
+  if(st.settings && st.settings.memo){
+    var mk2 = e.key.toUpperCase();
+    if(e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "Enter"){ e.preventDefault(); memoGo(1); }
+    else if(e.key === "ArrowLeft" || e.key === "ArrowUp"){ e.preventDefault(); memoGo(-1); }
+    else if(mk2 === "N"){ e.preventDefault(); memoQuizThis(); }
+    return;
+  }
+  if(st.cur == null) return;
   // 上一题回看：← 回退（最多 5 题），→ 回到最新
   if(e.key === "ArrowLeft"){ e.preventDefault(); goBack(); return; }
   if(e.key === "ArrowRight" && histFwd.length){ e.preventDefault(); goForward(); return; }

@@ -730,7 +730,7 @@ canvas#radar{width:100%;max-width:340px;height:300px;flex:1 1 250px}
   <main id="view"></main>
 
   <footer class="tip">
-    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.2.0</span><br>
+    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.3.0</span><br>
     键盘：<b>A–E</b> 选项 · <b>Enter</b> 提交 / 下一题 · <b>N</b> 不会<br>
     <button class="linkbtn" id="btnFeedback" type="button">联系开发者 · 反馈问题</button>
   </footer>
@@ -1085,6 +1085,7 @@ function serializeState(){
     rev: Math.max(0, Number(st.rev) || 0),
     activeBank: st.activeBank,
     nickname: st.nickname,
+    memoId: Math.max(0, Number(st.memoId) || 0),
     settings: st.settings,
     ai: normalizeAiState(st.ai),
     banks: banks
@@ -1164,6 +1165,7 @@ function newRound(){
   st.nickname = keepNick;
   st.settings = keepSet;
   st.tab = "practice";
+  st.memoId = 0;
   clearHist();
   save();
   serveNext();
@@ -1185,6 +1187,7 @@ async function switchBank(id){
   if(!st.banks[id]) st.banks[id] = freshBankState();
   BANK_FIELDS.forEach(function(k){ st[k] = st.banks[id][k]; });
   if(st.tab === "banks") st.tab = "practice";
+  st.memoId = 0;                          // 背题位置按题库计算，切库归零
   clearHist();                            // 跨题库的快照指向别的题号，不能留
   // 数据是后加载的：若队列为空且无历史，则补一份（跳过缺图题）
   if((!st.queue || !st.queue.length) && !(st.used && st.used.length)){
@@ -1229,7 +1232,7 @@ function resetBankProgress(id){
   fresh.tab = isActive ? st.tab : "banks";
   if(!st.banks) st.banks = {};
   st.banks[id] = fresh;
-  if(isActive){ BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; }); clearHist(); }
+  if(isActive){ BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; }); st.memoId = 0; clearHist(); }
   return fresh.queue.length;
 }
 /* ---------- 上一题回看（内存缓存，最多回退 5 题） ---------- */
@@ -1319,6 +1322,52 @@ function serveNext(){
     }
   }
   save(); render();
+}
+/* ---------- 背题模式：按题号顺序翻题，直接给出正确选项与解析，不计正确率 ---------- */
+function memoOrder(){
+  var list = QS.filter(function(x){ return !x.fimg; });
+  list.sort(function(a, b){ return (Number(a.no) || 0) - (Number(b.no) || 0); });
+  return list;
+}
+function memoList(){
+  return memoOrder().map(function(x){ return x.id; });
+}
+function memoIndex(){
+  var ids = memoList();
+  return (st && st.memoId != null) ? ids.indexOf(st.memoId) : -1;
+}
+function memoGo(step){
+  var ids = memoList();
+  if(!ids.length) return false;
+  var i = ids.indexOf(st.memoId);
+  i = (i < 0) ? 0 : i + step;
+  if(i < 0) i = 0;
+  if(i >= ids.length) i = ids.length - 1;
+  st.memoId = ids[i];
+  clearAutoNext();
+  save(); render();
+  if(padRAF) padHighlight();
+  return true;
+}
+/* 进入背题模式：定位到当前题（没有就从头），不动队列与作答状态 */
+function memoOpen(){
+  clearHist();
+  if(!byId.has(st.memoId)) st.memoId = (st.cur != null) ? st.cur : (memoList()[0] || 0);
+  st.settings.memo = true;
+  clearAutoNext();
+  save(); render();
+}
+function memoClose(){
+  st.settings.memo = false;
+  clearAutoNext();
+  save(); render();
+}
+/* 背完这题：退出背题，把这道题放进单题练习真实作答一次 */
+function memoQuizThis(){
+  if(st.memoId == null) return;
+  var id = st.memoId;
+  st.settings.memo = false;
+  reviewOne(id, "single");
 }
 /* 极速模式「答对自动下一题」：停留片刻展示判分与解析后再切题 */
 var autoNextTimer = null;
@@ -2145,6 +2194,7 @@ function render(){
   if(st.tab === "marks"){ view.innerHTML = marksHTML(); bindMarks(); return; }
   if(st.tab === "me"){ view.innerHTML = meHTML(); bindMe(); return; }
   if(st.tab === "wrong"){ view.innerHTML = wrongHTML(); bindWrong(); return; }
+  if(st.tab === "practice" && st.settings && st.settings.memo){ view.innerHTML = memoHTML(); bindMemo(); return; }
   if(st.cur == null && !st.review && st.queue.length){ serveNext(); return; }
   if(st.cur == null){ view.innerHTML = endHTML(); bindEnd(); return; }
   view.innerHTML = questionHTML();
@@ -2242,7 +2292,9 @@ function questionHTML(){
   // 上一题回看：快照来自内存缓存，最多回退 5 题
   var backBtn = '<button class="btn ghost" id="btnBack" type="button"' + (histBack.length ? "" : " disabled") + '>上一题<span class="kbd">←</span></button>';
   var fwdBtn = histFwd.length ? '<button class="btn ghost" id="btnFwd" type="button">回到最新</button>' : '';
+  var memoBtn = '<button class="btn ghost" id="btnMemo" type="button">背题模式</button>';
   if(!st.revealed){
+    actions += memoBtn;
     actions += backBtn;
     if(fast){
       actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交'
@@ -2258,6 +2310,7 @@ function questionHTML(){
                + (st.review.kind === "topic" ? "专项" : st.review.kind === "single" ? "单题" : st.review.kind === "marked" ? "收藏" : "重练") + '</button>';
     }
   }else{
+    actions += memoBtn;
     actions += backBtn;
     actions += '<button class="btn primary" id="btnNext">' + (histFwd.length ? "回到最新" : "下一题") + '<span class="kbd">Enter</span></button>';
     if(st.review){
@@ -2310,6 +2363,88 @@ function feedbackHTML(q){
        +   aiNote
        +   aiBlock
        + '</div>';
+}
+function memoHTML(){
+  var ids = memoList();
+  if(!ids.length){
+    return '<div class="card"><div class="sec">背题模式</div>'
+         + '<div class="shade">这个题库还没有加载题目，先回题库页选一个题库再进来背。</div>'
+         + '<div class="actions"><button class="btn ghost" id="btnMemoOff" type="button">退出背题</button></div></div>';
+  }
+  var pos = ids.indexOf(st.memoId);
+  if(pos < 0){ st.memoId = ids[0]; pos = 0; }
+  var q = byId.get(st.memoId);
+  if(!q){
+    return '<div class="card"><div class="sec">背题模式</div>'
+         + '<div class="shade">题目读取失败，请退出背题后重新进入题库。</div>'
+         + '<div class="actions"><button class="btn ghost" id="btnMemoOff" type="button">退出背题</button></div></div>';
+  }
+  var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
+  var meta = '<span class="pill hot">背题模式</span>'
+    + '<span class="pill">题库 ' + q.no + '</span>'
+    + '<span class="pill dim">第 ' + (pos + 1) + ' / ' + ids.length + ' 题</span>';
+  if(q.fimg) meta += '<span class="pill fig">⚠ 缺图</span>';
+  meta += '<button class="linkbtn" id="btnReport" type="button">报错</button>';
+  var _mk = !!(st.marks && st.marks[q.id]);
+  meta += '<button class="linkbtn star' + (_mk ? ' on' : '') + '" id="btnMark" type="button">'
+        + (_mk ? '★ 已收藏' : '☆ 收藏') + '</button>';
+  meta += '<span class="right">答案已标出</span>';
+
+  var opts = "";
+  for(var i=0;i<q.options.length;i++){
+    var right = (i === q.answer);
+    var cls = "opt locked" + (right ? " ok" : " dim");
+    opts += '<div class="' + cls + '" data-i="' + i + '">'
+          +   '<span class="l">' + LETTERS[i] + '</span>'
+          +   '<span class="t">' + esc(q.options[i]) + '</span>'
+          +   (right ? '<span class="mark">✓</span>' : '')
+          + '</div>';
+  }
+
+  var ex = q.ex ? q.ex : '本题答案为 <em>' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</em>。可结合教材相应章节对照记忆。';
+  var aiBlock = aiReady()
+    ? '<div class="aiwrap"><button class="btn ghost sm" id="btnAI" type="button">✨ AI 增强解析</button>'
+      + '<div class="aiout" id="aiOut" hidden></div></div>'
+    : '';
+  var fb = '<div class="fb">'
+    + '<div class="verdict ok"><span class="ico">✓</span>正确答案 ' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</div>'
+    + '<div class="ex"><div class="exh">解 析</div><div class="ext">' + ex + '</div></div>'
+    + aiBlock
+    + '<div class="shade" style="margin-top:12px">背题模式只按题号翻题看答案，不计入已练题数与正确率。想真正做一遍可点「背完这题」。</div>'
+    + '</div>';
+
+  var actions = '<button class="btn ghost" id="btnMemoPrev" type="button"' + (pos <= 0 ? " disabled" : "") + '>上一题<span class="kbd">←</span></button>'
+    + '<button class="btn primary" id="btnMemoNext" type="button">下一题<span class="kbd">Enter</span></button>'
+    + '<button class="btn ghost" id="btnMemoQuiz" type="button">背完这题</button>'
+    + '<button class="btn ghost" id="btnMemoOff" type="button">退出背题</button>';
+
+  return '<div class="card">'
+    + '<div class="qmeta">' + meta + '</div>'
+    + (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，建议对照教材原图背。</div>' : '')
+    + '<div class="stem">' + esc(stem) + '</div>'
+    + '<div class="opts">' + opts + '</div>'
+    + '<div class="actions">' + actions + '</div>'
+    + fb
+    + '</div>';
+}
+function bindMemo(){
+  var pv = document.getElementById("btnMemoPrev");
+  if(pv) pv.addEventListener("click", function(){ memoGo(-1); });
+  var nx = document.getElementById("btnMemoNext");
+  if(nx) nx.addEventListener("click", function(){ memoGo(1); });
+  var off = document.getElementById("btnMemoOff");
+  if(off) off.addEventListener("click", memoClose);
+  var qz = document.getElementById("btnMemoQuiz");
+  if(qz) qz.addEventListener("click", memoQuizThis);
+  var rp = document.getElementById("btnReport");
+  if(rp) rp.addEventListener("click", function(){ if(st.memoId != null) openReport(st.memoId); });
+  var mk = document.getElementById("btnMark");
+  if(mk) mk.addEventListener("click", function(){ if(st.memoId != null) toggleMark(st.memoId); });
+  var ai = document.getElementById("btnAI");
+  if(ai) ai.addEventListener("click", function(){
+    if(st.memoId == null) return;
+    runAI(byId.get(st.memoId), ai.textContent.indexOf("重新生成") >= 0);
+  });
 }
 function endHTML(){
   var answered = st.stats.answered, correct = st.stats.correct, passed = st.stats.passed;
@@ -2710,6 +2845,8 @@ function bindQuestion(){
   if(bk) bk.addEventListener("click", goBack);
   var fw = document.getElementById("btnFwd");
   if(fw) fw.addEventListener("click", goForward);
+  var mm = document.getElementById("btnMemo");
+  if(mm) mm.addEventListener("click", memoOpen);
   var qq = document.getElementById("btnQuit");
   if(qq) qq.addEventListener("click", quitReview);
   var rp = document.getElementById("btnReport");
@@ -2777,7 +2914,16 @@ document.addEventListener("keydown", function(e){
   if(!currentUser) return;
   if(document.querySelector(".modal:not([hidden])")) return;
   if(e.metaKey || e.ctrlKey || e.altKey) return;
-  if(st.tab !== "practice" || st.cur == null) return;
+  if(st.tab !== "practice") return;
+  // 背题模式：→ / Enter 下一题，← 上一题，N 背完这题
+  if(st.settings && st.settings.memo){
+    var mk2 = e.key.toUpperCase();
+    if(e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "Enter"){ e.preventDefault(); memoGo(1); }
+    else if(e.key === "ArrowLeft" || e.key === "ArrowUp"){ e.preventDefault(); memoGo(-1); }
+    else if(mk2 === "N"){ e.preventDefault(); memoQuizThis(); }
+    return;
+  }
+  if(st.cur == null) return;
   // 上一题回看：← 回退（最多 5 题），→ 回到最新
   if(e.key === "ArrowLeft"){ e.preventDefault(); goBack(); return; }
   if(e.key === "ArrowRight" && histFwd.length){ e.preventDefault(); goForward(); return; }
@@ -2859,6 +3005,7 @@ function normalizeSettings(raw){
   return {
     goal: goal,
     srs: !!s.srs,
+    memo: !!s.memo,
     instant: !!s.instant,
     autoNext: !!s.autoNext,
     wrongTopic: (typeof t === "string") ? t : "",
@@ -3027,6 +3174,7 @@ function normalizeState(raw){
   s.v = 2;
   s.rev = Math.max(0, Number(s.rev) || 0);
   s.nickname = (typeof s.nickname === "string") ? s.nickname.slice(0, 12) : "";
+  s.memoId = Math.max(0, Number(s.memoId) || 0);
   s.settings = normalizeSettings(s.settings);
   s.ai = normalizeAiState(s.ai);
   return s;
@@ -3661,8 +3809,8 @@ async function sendFeedback(){
 }
 
 /* ---------- v1.0：版本标记与更新公告 ---------- */
-var VER = "3.2.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
-var UPDATE_NOTICE = {"version":"3.2.0","title":"刷题时可以回退看上一题了","sub":"这次更新：","items":["答题页新增「上一题」按钮，最多回退 5 题查看，回到原题会恢复当时的作答与判分","回退后可用「回到最新」或 → 键回到当前题；← 键也可以直接回退","回看读的是本地缓存，不会重复计题数、不改正确率、不动错题本；换题库或重置进度时回看记录自动清空"]};                // 公告内容单一来源 app/notice.json（构建注入）
+var VER = "3.3.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
+var UPDATE_NOTICE = {"version":"3.3.0","title":"新增背题模式：直接看答案，按题号翻","sub":"这次更新：","items":["「我的 → 学习设置」新增「背题模式」开关，练习页操作区也能一键进出","背题模式直接把正确选项标绿并在下方给出解析，按题号顺序上一题 / 下一题翻题（← → 或 Enter 也行）","背题不计入已练题数与正确率，也不进错题本；遇到想真正做一遍的题，点「背完这题」即进入单题练习"]};                // 公告内容单一来源 app/notice.json（构建注入）
 function needUpdateNotice(){
   try{ return localStorage.getItem(VER_KEY) !== VER; }catch(e){ return true; }
 }
@@ -3983,6 +4131,9 @@ function meHTML(){
         + '<div class="set-row set-sub"><div><b>答对自动下一题</b>'
         + '<small>仅极速模式生效：答对后短暂停留自动进入下一题；答错与「不会」仍停在本题看解析</small></div>'
         + '<label class="switch"><input type="checkbox" id="autoNextSwitch"' + (st.settings && st.settings.autoNext ? ' checked' : '') + '><i></i></label></div>'
+        + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>背题模式</b>'
+        + '<small>直接标出正确答案并按题号顺序翻题看解析，不计入已练题数与正确率；练习页操作区也有「背题模式」按钮可随时进出</small></div>'
+        + '<label class="switch"><input type="checkbox" id="memoSwitch"' + (st.settings && st.settings.memo ? ' checked' : '') + '><i></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>错题间隔复习</b>'
         + '<small>开启后，错题会按 1 / 2 / 4 / 7 / 15 天自动回到练习队列</small></div>'
         + '<label class="switch"><input type="checkbox" id="srsSwitch"' + (st.settings && st.settings.srs ? ' checked' : '') + '><i></i></label></div>'
@@ -4130,6 +4281,11 @@ function bindMe(){
     st.settings.autoNext = !!an.checked;
     save();
     toast(an.checked ? "答对后将自动进入下一题" : "已关闭答对自动下一题");
+  });
+  var mo = gel("memoSwitch");
+  if(mo) mo.addEventListener("change", function(){
+    if(mo.checked){ memoOpen(); toast("背题模式已开启"); }
+    else { memoClose(); toast("已退出背题模式"); }
   });
   var rb = gel("resetBank");
   if(rb) rb.addEventListener("change", function(){
@@ -4816,6 +4972,27 @@ function runSelfTest(){
     for(var _rj = 0; _rj < 7; _rj++){ if(goBack()) _nBack++; }
     ok(_nBack === HIST_MAX, "回看最多回退 5 题", "n=" + _nBack);
     ok(document.getElementById("btnBack") != null, "答题页渲染出「上一题」按钮");
+    // 21) 背题模式：标出正确答案、按题号翻题、不改练习进度
+    clearHist();
+    st = freshState();
+    QS = _fake; TOTAL = _fake.length;
+    byId = new Map(_fake.map(function(q){ return [q.id, q]; }));
+    st.settings = normalizeSettings({ memo: true });
+    st.tab = "practice";
+    st.memoId = 0;
+    render();
+    ok(!!st.settings.memo, "背题模式开关已归一化");
+    ok(document.querySelectorAll("#view .opt.ok").length === 1, "背题模式标出 1 个正确答案");
+    ok(document.getElementById("btnMemoNext") != null && document.getElementById("btnSubmit") == null, "背题页有「下一题」且无提交按钮");
+    var _muN = st.used.length, _maN = st.stats.answered;
+    var _mmN = Object.keys(st.mistakes).length, _mcN = st.cur, _miN = st.memoId;
+    memoGo(1);
+    ok(st.memoId !== _miN, "背题模式可翻到下一题");
+    memoGo(-1);
+    ok(st.memoId === _miN, "背题模式可翻回上一题");
+    ok(st.used.length === _muN && st.stats.answered === _maN && st.cur === _mcN
+       && Object.keys(st.mistakes).length === _mmN, "背题模式不改练习进度与统计");
+    st.settings.memo = false;
     clearHist();
     QS = _qs0; TOTAL = _total0; byId = _byId0;
   }catch(e){
