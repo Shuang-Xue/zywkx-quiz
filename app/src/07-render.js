@@ -153,6 +153,7 @@ function questionHTML(){
   return '<div class="card">'
        +   '<div class="qmeta">' + meta + '</div>'
        +   (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，无法准确作答（已从随机抽题中排除）。若通过检索/收藏进入，建议跳过或对照教材原图。</div>' : '')
+       +   offTag(q)
        +   '<div class="stem">' + esc(stem) + '</div>'
        +   '<div class="opts">' + opts + '</div>'
        +   '<div class="actions">' + actions + '</div>'
@@ -258,6 +259,7 @@ function memoHTML(){
   return '<div class="card">'
     + '<div class="qmeta">' + meta + '</div>'
     + (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，建议对照教材原图背。</div>' : '')
+    + offTag(q)
     + '<div class="stem">' + esc(stem) + '</div>'
     + '<div class="opts">' + opts + '</div>'
     + '<div class="actions">' + actions + '</div>'

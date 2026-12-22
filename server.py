@@ -693,7 +693,25 @@ def _num(v):
         return 0
 
 
+def _qid(v):
+    try:
+        return int(v)
+    except Exception:
+        return None
+
+
 def bank_totals_from_state(state):
+    """按题库聚合练习数据，返回 (by_bank, wrongs)。
+
+    分库 id 形如「父库@分库名」，与父库共用同一套题号（分库只是父库的子集）。
+    以前直接把各记录的 totals 相加，同一道题在总库与分库各练一次会被算成两题，
+    导致「累计刷题量 / 错题」虚高（典型：1325 题的库刷满却显示 2200+）。
+    现在按题号去重：
+      practiced = used 的题号并集大小（老数据无 used 时退回 totals.practiced）
+      answered  = Σ totals.answered（作答次数/题次，多次作答累计）
+      correct   = Σ totals.correct（答对次数）
+      wrong     = mistakes 的题号并集大小
+    """
     out = {}
     wrongs = []
     if not isinstance(state, dict):
@@ -701,6 +719,8 @@ def bank_totals_from_state(state):
     banks = state.get("banks")
     if not isinstance(banks, dict) or not banks:
         banks = {"waike": state}
+
+    acc = {}
     for key, bs in banks.items():
         if not isinstance(bs, dict):
             continue
@@ -710,23 +730,45 @@ def bank_totals_from_state(state):
         totals = bs.get("totals") if isinstance(bs.get("totals"), dict) else {}
         stats = bs.get("stats") if isinstance(bs.get("stats"), dict) else {}
         used = bs.get("used") if isinstance(bs.get("used"), list) else []
+        qstats = bs.get("qstats") if isinstance(bs.get("qstats"), dict) else {}
         mistakes = bs.get("mistakes") if isinstance(bs.get("mistakes"), dict) else {}
 
-        def pn(obj, k, fallback):
+        def pn(obj, k, fallback=0):
             v = obj.get(k)
             return int(_num(v)) if v not in (None, "") else int(fallback)
 
-        b = out.setdefault(bank, {"practiced": 0, "answered": 0, "correct": 0, "passed": 0, "wrong": 0})
-        b["practiced"] += pn(totals, "practiced", len(used))
-        b["answered"] += pn(totals, "answered", _num(stats.get("answered")))
-        b["correct"] += pn(totals, "correct", _num(stats.get("correct")))
-        b["passed"] += pn(totals, "passed", _num(stats.get("passed")))
-        b["wrong"] += len(mistakes)
-        for qid in mistakes.keys():
-            try:
-                wrongs.append((bank, int(qid)))
-            except Exception:
-                pass
+        a = acc.setdefault(bank, {"used": set(), "wrong": set(), "answered": 0, "correct": 0,
+                                  "passed": 0, "legacy_practiced": 0})
+
+        # 题次：同一题在总库/分库各答一次是两次作答，直接累加
+        if qstats:
+            a["answered"] += sum(int(_num((v or {}).get("a"))) for v in qstats.values() if isinstance(v, dict))
+            a["correct"] += sum(int(_num((v or {}).get("c"))) for v in qstats.values() if isinstance(v, dict))
+        else:
+            a["answered"] += pn(totals, "answered", _num(stats.get("answered")))
+            a["correct"] += pn(totals, "correct", _num(stats.get("correct")))
+        a["passed"] += pn(totals, "passed", _num(stats.get("passed")))
+
+        if used:
+            # 老状态可能把题号存成字符串，统一成 int 再入集合，避免 "1" 与 1 被当成两题
+            for q in used:
+                q = _qid(q)
+                if q is not None:
+                    a["used"].add(q)
+        else:
+            a["legacy_practiced"] += pn(totals, "practiced", 0)
+
+        for raw in mistakes.keys():
+            q = _qid(raw)
+            if q is not None:
+                a["wrong"].add(q)
+
+    for bank, a in acc.items():
+        practiced = len(a["used"]) if a["used"] else a["legacy_practiced"]
+        out[bank] = {"practiced": practiced, "answered": a["answered"], "correct": a["correct"],
+                     "passed": a["passed"], "wrong": len(a["wrong"])}
+        for q in sorted(a["wrong"]):
+            wrongs.append((bank, q))
     return out, wrongs
 
 

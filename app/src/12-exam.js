@@ -186,6 +186,7 @@ function examRunHTML(){
     + '<div class="qmeta"><span class="pill">第 ' + (ex.idx + 1) + ' / ' + ex.ids.length + ' 题</span>'
     + '<span class="pill">已答 ' + answered + '</span>'
     + '<button class="linkbtn" id="exQuit" type="button">退出考试</button></div>'
+    + offTag(q)
     + '<div class="stem">' + esc(stem) + '</div>'
     + '<div class="exam-opts">' + opts + '</div>'
     + '<div class="exam-nav"><button class="btn ghost" id="exPrev" type="button">上一题</button>'
@@ -355,6 +356,8 @@ function runSelfTest(){
     ok(OFFLINE || (_hay.indexOf(["ag", "nes"].join("")) < 0 && _hay.indexOf(AI_DEFAULT.key) < 0 && _hay.indexOf(AI_DEFAULT.endpoint) < 0),
        OFFLINE ? "离线版不含公共通道信息" : "公共通道信息不出现在页面明文中");
     ok(aiOutGet("none:x") === "", "aiOutGet 未命中返回空");
+    ok(offTag({ off: "妇科" }).indexOf("可能非本库题目") >= 0 && offTag({}) === "" ,
+       "非本库题目标注只在 off 字段存在时显示");
     st.ai = freshAiState();
     var _aq = aiQuotaInfo();
     ok(_aq.used === 0 && _aq.limit === 10, "默认每日体验额度 10 题", _aq.limit);

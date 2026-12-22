@@ -724,6 +724,9 @@ canvas#radar{width:100%;max-width:340px;height:300px;flex:1 1 250px}
 .pill.fig{color:var(--danger);background:var(--danger-soft)}
 .noimg{margin:0 0 10px;padding:9px 12px;border-radius:9px;background:var(--danger-soft);color:var(--danger);
   font-size:12px;line-height:1.7}
+.offtag{display:inline-block;margin:0 0 9px;padding:3px 10px;border-radius:var(--r-sm);
+  background:var(--gold-soft);color:var(--gold);font-size:12px;letter-spacing:.02em;
+  border:1px solid var(--line-soft)}
 
 /* ---------- 考试倒计时 ---------- */
 .exambar{margin:0 0 12px;padding:11px 14px;border-radius:12px;background:var(--accent-soft);
@@ -808,7 +811,7 @@ canvas#radar{width:100%;max-width:340px;height:300px;flex:1 1 250px}
   <main id="view"></main>
 
   <footer class="tip">
-    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.6.0</span><br>
+    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.6.2</span><br>
     键盘：<b>A–E</b> 选项 · <b>Enter</b> 提交 / 下一题 · <b>N</b> 不会<br>
     <button class="linkbtn" id="btnFeedback" type="button">联系开发者 · 反馈问题</button>
   </footer>
@@ -1103,6 +1106,12 @@ const KEY = "zywkx_quiz_v1";
 const DEMO = !!window.__DEMO__;
 const OFFLINE = !!window.__OFFLINE__;   // 离线单文件版：无登录/云同步/外部请求
 const USER_KEY = "zywkx_user";
+
+// 非本库题目标注：构建期由 app/build.py 的 OFF_TOPIC 规则给题目打 q.off（"妇科" / "儿科"）。
+// 只做提示，不影响判分、统计与错题本。
+function offTag(q){
+  return (q && q.off) ? '<span class="offtag">可能非本库题目 · ' + esc(q.off) + '</span>' : "";
+}
 
 /* ---------- utils ---------- */
 function esc(s){
@@ -1601,7 +1610,8 @@ function renderSearch(){
   gel("sRes").innerHTML = list.map(function(q){
     var stem = esc(q.stem.replace(/^\s*【[^】]*】\s*/, ""));
     var tag = TOPIC_MAP[q.id] ? '<span class="stag">' + TOPIC_MAP[q.id] + '</span>' : "";
-    return '<div class="sres" data-qid="' + q.id + '"><div class="sno">题库 ' + q.no + tag + '</div>'
+    return '<div class="sres" data-qid="' + q.id + '"><div class="sno">题库 ' + q.no + tag
+         + (q.off ? '<span class="stag">可能非本库 · ' + esc(q.off) + '</span>' : '') + '</div>'
          + '<div class="sstem">' + stem + '</div></div>';
   }).join("");
 }
@@ -2439,6 +2449,7 @@ function questionHTML(){
   return '<div class="card">'
        +   '<div class="qmeta">' + meta + '</div>'
        +   (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，无法准确作答（已从随机抽题中排除）。若通过检索/收藏进入，建议跳过或对照教材原图。</div>' : '')
+       +   offTag(q)
        +   '<div class="stem">' + esc(stem) + '</div>'
        +   '<div class="opts">' + opts + '</div>'
        +   '<div class="actions">' + actions + '</div>'
@@ -2544,6 +2555,7 @@ function memoHTML(){
   return '<div class="card">'
     + '<div class="qmeta">' + meta + '</div>'
     + (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，建议对照教材原图背。</div>' : '')
+    + offTag(q)
     + '<div class="stem">' + esc(stem) + '</div>'
     + '<div class="opts">' + opts + '</div>'
     + '<div class="actions">' + actions + '</div>'
@@ -3945,8 +3957,8 @@ async function sendFeedback(){
 }
 
 /* ---------- v1.0：版本标记与更新公告 ---------- */
-var VER = "3.6.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
-var UPDATE_NOTICE = {"version":"3.6.0","title":"界面视觉焕新","sub":"这一版只改观感，题库、进度、统计与账号数据都没有变化：","items":["重做纸面质感与墨色层次：统一纸色、朱砂阶、三级阴影和圆角，卡片与按钮更有厚度","选项增加左侧状态条，选中 / 答对 / 答错一眼可辨；解析块与题干的阅读节奏同步放宽","深色模式补齐同一套层次变量，与浅色模式观感一致；键盘焦点环更明显","管理后台与学生端共用同一套视觉语言，账号表格、看板与登录页一并精修"]};                // 公告内容单一来源 app/notice.json（构建注入）
+var VER = "3.6.2", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
+var UPDATE_NOTICE = {"version":"3.6.2","title":"题库标注：非外科题目标识","sub":"不删题、不改答案，只在题干上方加一条提示，避免把妇科、儿科题当成外科考点。","items":["「中医外科学」题库中混入的妇科、儿科题干，答题页、背题页、模拟考试与检索结果都会显示「可能非本库题目 · 妇科 / 儿科」提示","标注由构建脚本按题干关键词自动识别，覆盖 43 道题（妇科 27、儿科 16）；题号、选项、答案与解析完全不变，练习进度与错题本不受影响","同批核对同学反馈的第 452 题（id 450，恶阻脾胃虚弱证）与第 553 题（id 551，胎萎不长病因），答案与解析均正确，无需修改"]};                // 公告内容单一来源 app/notice.json（构建注入）
 function needUpdateNotice(){
   try{ return localStorage.getItem(VER_KEY) !== VER; }catch(e){ return true; }
 }
@@ -4754,6 +4766,7 @@ function examRunHTML(){
     + '<div class="qmeta"><span class="pill">第 ' + (ex.idx + 1) + ' / ' + ex.ids.length + ' 题</span>'
     + '<span class="pill">已答 ' + answered + '</span>'
     + '<button class="linkbtn" id="exQuit" type="button">退出考试</button></div>'
+    + offTag(q)
     + '<div class="stem">' + esc(stem) + '</div>'
     + '<div class="exam-opts">' + opts + '</div>'
     + '<div class="exam-nav"><button class="btn ghost" id="exPrev" type="button">上一题</button>'
@@ -4923,6 +4936,8 @@ function runSelfTest(){
     ok(OFFLINE || (_hay.indexOf(["ag", "nes"].join("")) < 0 && _hay.indexOf(AI_DEFAULT.key) < 0 && _hay.indexOf(AI_DEFAULT.endpoint) < 0),
        OFFLINE ? "离线版不含公共通道信息" : "公共通道信息不出现在页面明文中");
     ok(aiOutGet("none:x") === "", "aiOutGet 未命中返回空");
+    ok(offTag({ off: "妇科" }).indexOf("可能非本库题目") >= 0 && offTag({}) === "" ,
+       "非本库题目标注只在 off 字段存在时显示");
     st.ai = freshAiState();
     var _aq = aiQuotaInfo();
     ok(_aq.used === 0 && _aq.limit === 10, "默认每日体验额度 10 题", _aq.limit);

@@ -39,7 +39,8 @@ function renderSearch(){
   gel("sRes").innerHTML = list.map(function(q){
     var stem = esc(q.stem.replace(/^\s*【[^】]*】\s*/, ""));
     var tag = TOPIC_MAP[q.id] ? '<span class="stag">' + TOPIC_MAP[q.id] + '</span>' : "";
-    return '<div class="sres" data-qid="' + q.id + '"><div class="sno">题库 ' + q.no + tag + '</div>'
+    return '<div class="sres" data-qid="' + q.id + '"><div class="sno">题库 ' + q.no + tag
+         + (q.off ? '<span class="stag">可能非本库 · ' + esc(q.off) + '</span>' : '') + '</div>'
          + '<div class="sstem">' + stem + '</div></div>';
   }).join("");
 }

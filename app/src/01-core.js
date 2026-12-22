@@ -134,3 +134,9 @@ const DEMO = !!window.__DEMO__;
 const OFFLINE = !!window.__OFFLINE__;   // 离线单文件版：无登录/云同步/外部请求
 const USER_KEY = "zywkx_user";
 
+// 非本库题目标注：构建期由 app/build.py 的 OFF_TOPIC 规则给题目打 q.off（"妇科" / "儿科"）。
+// 只做提示，不影响判分、统计与错题本。
+function offTag(q){
+  return (q && q.off) ? '<span class="offtag">可能非本库题目 · ' + esc(q.off) + '</span>' : "";
+}
+

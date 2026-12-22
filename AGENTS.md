@@ -22,7 +22,7 @@
 | `app/admin_template.html` | 管理后台模板（占位 `/*__QIDX__*/` `/*__BANKS__*/`） |
 | `app/build.py` | 构建脚本：题库 → `site/`、`site/admin.html`、`site/banks/*.json`、PWA 资源、`docs/` |
 | `app/build_offline.py` | 生成离线单文件版 `offline/中医外科学-抽题练习-离线版.html` |
-| `app/notice.json` + `app/VERSION` | 版本号（当前 3.6.0）与更新公告（`version` 必须等于 `VERSION`） |
+| `app/notice.json` + `app/VERSION` | 版本号（当前 3.6.2）与更新公告（`version` 必须等于 `VERSION`） |
 | `app/pwa/` | `manifest.json`、`sw.js`（学生端）、`admin-manifest.json`（管理端）、图标 |
 | `server.py` | 后端：静态托管 `site/` + 全部 API + 双存储（SQLite / Supabase） |
 | `banks/` `explain/` | 题库源数据与解析（由脚本生成，不要手改 JSON） |
@@ -55,6 +55,7 @@ meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTi
   - 进度：`GET /api/state`、`PUT /api/state`（body 带 `baseRev`；原子校验并 `rev+1`；版本不一致返回 **409** + 云端 `state`/`rev`）
   - 管理：`POST /api/admin/login|logout|change-password`、`GET /api/admin/me|stats|users|audit`、`POST /api/admin/users`、`POST /api/admin/users/import`、`POST /api/admin/users/:name/disable|enable|reset-password|revoke-sessions`
   - `GET /api/health`（含 `store` 字段）
+- **后台统计口径（v3.6.1）**：`bank_totals_from_state()` 按父库聚合——已练 = `used` 题号去重并集，作答/答对 = `qstats` 逐题 `a`/`c` 累加，错题 = `mistakes` 键去重。**不要**再把父库与 `父库@分库` 的 `totals` 相加：分库与总库共用同一批题号，会重复计数（历史 bug：马雪婧累计刷题量虚高到 9101，全站 10 人受影响）。缺 `qstats` 的 v1 单题库状态才回退用 `totals`。
 - **后台安全约定（v3.5.0）**：管理员首次启动**不写死默认密码**，自动生成一次性随机密码只打印到启动日志一次（`ZYWKX_ADMIN_PASS` 可覆盖，`admin123` 等弱默认值会被拒绝）；初始化写 `audit_log` 的 `admin.bootstrap`，`admin_must_change()` 据此判定「待改密」，后台弹出不可取消的改密弹窗。管理员与用户登录都按「IP+账号」限速（`LOGIN_MAX_FAILS=5` / `LOGIN_LOCK=600`，返回 429）；管理员改密后用 `delete_user_other_sessions` 撤销其他会话。`user_flags`（停用）、`audit_log`（审计）是新增表，不改 `users/admins`；云库需执行 `migrations/20261220_admin_hardening.sql`，未建表时审计写入被吞、停用名单为空，服务仍可用。批量导入走 `prepare_items()` 全量校验 + `create_users_bulk()`（SQLite 单事务，Supabase 逐条并如实回报部分成功）；`/api/admin/users` 支持 `q/page/size` 与有效会话数，`/api/admin/stats` 有 30 秒缓存（写操作后 `invalidate_stats_cache()`）。
 - **进度同步**：`PUT /api/state` 用 `baseRev` 乐观并发；SQLite 用 `BEGIN IMMEDIATE` 事务；Supabase 调用数据库函数 `save_quiz_state(p_owner_id, p_owner_name, p_state, p_base_rev, p_updated_at)` 在库内原子判断（`SECURITY DEFINER`，仅 `service_role` 可执行）。**不要改回「先 GET 再 PUT」**，云端读有延迟。
 - **题库**：`app/build.py` 的 `BANKS` 配置：`waike` 1325、`neike_xt` 2341、`neike_xt_a2` 1366。虚拟分库 id 形如 `父库@分库名`（`BANK_MAP`），`fimg` 标记缺图题。
@@ -82,6 +83,7 @@ meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTi
 - **背题模式（v3.3.0，`settings.memo` + `state.memoId`；v3.4.0 加「已背过」）**：不走答题流程，直接标出正确选项、常驻解析，按题号顺序翻题。入口两个：`我的 → 学习设置` 的开关与练习页操作区「背题模式」按钮（`memoOpen()` / `memoClose()`，`app/src/02-state.js`）；渲染与绑定在 `memoHTML()` / `bindMemo()`（`app/src/07-render.js`），`render()` 在 `st.tab === "practice" && st.settings.memo` 时优先走背题视图。位置存 `state.memoId`（按 `no` 排序的 `memoOrder()` 里定位，不用 `cur`），`memoGo(step)` 只改 `memoId` 与存档，**不碰 `queue / used / stats / mistakes / cur`**，所以背题不涨已练题数、不进错题本。「背完这题」= 退出背题并 `reviewOne(id, "single")`。切题库、`newRound()`、`resetBankProgress()` 都要把 `memoId` 归零（题号按题库算，跨库会串位）。自检 21 组用例覆盖这些语义。
   - **已背过标记**存 `state.banks.<id>.memoDone`（题号 → 时间戳），在 `BANK_FIELDS`、`freshBankState()`、`normalizeBank()` 三处都要登记，否则换设备会丢；`resetBankProgress()` 与收藏一样保留它（背题标记不属于练习进度）。`toggleMemoDone()` 只写 `memoDone`，`memoDoneNext()` 在「只看未背过」开着且刚标记时自动 `memoGo(1)`。
   - **只看未背过**是 `settings.memoOnlyNew`（随账号同步），筛选写在 `memoList()` 里：`memoList(true)` 取全量、默认按筛选返回；全部背过时自动不筛，避免空列表。`memoOpen()` 判定的是「当前 `memoId` 不在筛选结果里才重置」，不能用 `byId.has()`。自检 22 组用例覆盖标记/筛选/取消。
+- **非本库题目标注（v3.6.2）**：「中医外科学」题库源自中医综合题包，混入了妇科、儿科题（题干特征而非答案错误）。`app/build.py` 的 `OFF_TOPIC`（题库 id → `[(标签, 题干正则)]`）在构建期给命中题打 `q.off` 字段，前端 `offTag(q)`（`app/src/01-core.js`）渲染「可能非本库题目 · 妇科/儿科」。**只做提示**：不改题号、选项、答案、解析，不影响判分、统计、错题本。命中前先过 `OFF_TOPIC_EXCLUDE` 白名单（乳|疮|痈|脱发|下肢|斑|湿疹…），否则「产后乳痈」「剖宫产后股肿」「婴儿湿疹」等外科病案会被误标；正则用 `(?<!疼)痛经` 避免「疼痛经常」误命中。展示位 4 处：答题页、背题页、模拟考试、检索结果（检索用 `.stag` 样式）。自检含一条 `offTag` 断言。
 - **AI 增强解析**：未填自己 API 的用户走默认体验通道（配置在 `app/src/04-ai.js` 的 `AI_DEFAULT`，base64 混淆、对用户隐藏）；每人每天 `AI_DAILY_FREE = 10` 题（重复生成也计次）；用尽弹窗引导填自己的 API。额度与兑换码状态存 `st.ai`，随账号同步。兑换码规则在 `app/src/04-ai.js` 的 `AI_REDEEM_CODES`：`kfcv50`（仅周四、当日上限 50、24h 冷却）、`哦鲸鲸`（每人一次，50% 得 10 次）。新增兑换码只加规则表，界面不写通用兑换码说明。
 - **手柄控制（`app/src/05-client.js`）**：手柄光标是 `.opt.pad`（accent 圆环 + 字母红底），和「已选」的 `.opt.sel` 是两套类，别混。`padHighlight()` 必须同时满足「`gamepadEnabled()` 为真 + `firstPad()` 有已连接手柄」才画光标，否则只负责清掉残留 `.pad`——历史 bug：开关开着但没连手柄时，`render()` 末尾的 `padHighlight()` 会按 `padSel=0` 把 A 选项一直画成高亮。自检里 18 项覆盖这个回归。
 - **离线单文件版**：`offline/…离线版.html` 内嵌 5032 题，无登录/无云同步，保留自备 API 的 AI 解析；报错/反馈改为邮件联系 `dongzirui62@gszy.edu.cn`。

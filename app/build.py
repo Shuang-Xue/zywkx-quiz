@@ -211,6 +211,19 @@ BANKS = [
 ]
 DEFAULT_BANK = "waike"
 
+# 非本库题目标注规则：题库 id -> [(标签, 题干正则), ...]
+# 「中医外科学」题库源自中医综合题包，混入妇科/儿科理论题；只给提示，不删题。
+# 只收理论题特征词，避免把「产后乳痈」「剖宫产后股肿」「婴儿湿疹」「小儿蝼蛄疖」等外科病案误标。
+OFF_TOPIC = {
+    "waike": [
+        ("妇科", r"妊娠初期|恶阻|胎萎|胎漏|滑胎|崩漏|月经先期|月经后期|月经过少|月经的生理|经期延长|"
+                 r"(?<!疼)痛经|闭经|带下病|带下过多|盆腔炎|异位妊娠|产后血晕|产后腹痛|产后发热|产后病|产后血瘀|妇产科|子宫"),
+        ("儿科", r"小儿"),
+    ],
+}
+# 命中上述规则但同时含外科病名时视为外科病案（如「产后乳痈」「月经前乳房胀痛」「妊娠期急性乳腺炎」），不标注
+OFF_TOPIC_EXCLUDE = r"乳|乳房|乳汁|斑|风团|瘾疹|脱发|毛发|股肿|下肢|瘿|瘤|岩|丹毒|湿疹|湿疮|脓疱|疥|疮|痈|疽|疖|痔|瘘|脱肛|蛇串|白驳风"
+
 # ---------------- 构建 ----------------
 banks_out = []
 for b in BANKS:
@@ -268,7 +281,23 @@ for b in BANKS:
         q["fimg"] = 1 if _fimg else 0
         if not q["ex"]:
             missing.append(q["no"])
+    # 非本库题目标注：题干里出现其他学科特征词时打 off 字段，前端显示「可能非本库题目」提示。
+    # 只加提示，不改题号/选项/答案/解析；乳痈、产后脱发、剖宫产后股肿等外科病案不会被误标。
+    off_total = 0
+    off_rules = OFF_TOPIC.get(b["id"]) or []
+    if off_rules:
+        for q in qs:
+            stem = q.get("stem", "")
+            if re.search(OFF_TOPIC_EXCLUDE, stem):
+                continue
+            for label, pat in off_rules:
+                if re.search(pat, stem):
+                    q["off"] = label
+                    off_total += 1
+                    break
     banks_out.append(dict(meta, questions=qs, topics=topics_json, ready=True))
+    if off_total:
+        print("[%s] 非本库题目标注 %d 道" % (b["id"], off_total))
     review = sum(1 for q in qs if ("存疑" in exp.get(q["no"], "") or "按题库答案为" in exp.get(q["no"], "")))
     print("[%s] %d 题，解析 %d，缺 %d，存疑标记 %d" % (b["id"], len(qs), len(qs) - len(missing), len(missing), review))
     if missing:
