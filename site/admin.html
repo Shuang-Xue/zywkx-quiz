@@ -7,7 +7,7 @@
 <meta http-equiv="Pragma" content="no-cache">
 <meta http-equiv="Expires" content="0">
 <meta name="robots" content="noindex,nofollow">
-<meta name="theme-color" content="#b23a2e">
+<meta name="theme-color" content="#eef2fb">
 <link rel="manifest" href="./admin-manifest.json">
 <link rel="icon" type="image/png" href="./admin-icon-192.png">
 <link rel="apple-touch-icon" href="./admin-icon-192.png">
@@ -18,19 +18,22 @@
 <title>数据后台 · 医学题库</title>
 <style>
 :root{
-  --paper:#f4f1e9; --paper-deep:#efeade;
-  --card:#fff; --card-top:#fffefb; --card-2:#fdfbf5;
-  --line:#e4ded1; --line-soft:#f2ede2; --line-strong:#dbd2c0;
-  --ink:#201b15; --ink2:#5b5346; --ink3:#8d8475; --ink-4:#9e9585;
-  --accent:#ad3628; --accent-hi:#c14534; --accent-deep:#8d2b1f; --accent-soft:#fdf4f1;
-  --green:#2c7859; --green-soft:#f0f8f3;
-  --danger:#c24334; --danger-soft:#fdf2ef;
-  --gold:#a0864f; --gold-soft:#f7efe0;
-  --sunk:#f4efe3; --tabs-bg:#e9e3d4;
-  --sh-1:0 1px 2px rgba(58,42,24,.05), 0 2px 8px -3px rgba(58,42,24,.07);
-  --sh-2:0 1px 2px rgba(58,42,24,.05), 0 10px 26px -14px rgba(58,42,24,.18);
-  --sh-3:0 2px 4px rgba(58,42,24,.06), 0 22px 58px -20px rgba(58,42,24,.26);
-  --sh-accent:0 6px 16px -8px rgba(173,54,40,.55);
+  /* 液态玻璃：与学生端共用同一套冷调极光 + 磨砂玻璃配方 */
+  --paper:#e9eef9; --paper-deep:#dde5f5;
+  --card:rgba(255,255,255,.58); --card-top:rgba(255,255,255,.74); --card-2:rgba(255,255,255,.44);
+  --glass:rgba(255,255,255,.58); --glass-strong:rgba(255,255,255,.78); --glass-hi:rgba(255,255,255,.94);
+  --blur:saturate(180%) blur(22px);
+  --line:rgba(255,255,255,.62); --line-soft:rgba(255,255,255,.42); --line-strong:rgba(255,255,255,.92);
+  --ink:#121a2b; --ink2:#475270; --ink3:#76809b; --ink-4:#8f98b0;
+  --accent:#e0533f; --accent-hi:#f4715a; --accent-deep:#c13d2c; --accent-soft:rgba(224,83,63,.13);
+  --green:#0f9a72; --green-soft:rgba(15,154,114,.14);
+  --danger:#e04a3f; --danger-soft:rgba(224,74,63,.14);
+  --gold:#b3842f; --gold-soft:rgba(216,172,90,.2);
+  --sunk:rgba(255,255,255,.42); --tabs-bg:rgba(255,255,255,.4);
+  --sh-1:0 1px 1px rgba(17,32,64,.04), 0 8px 20px -12px rgba(17,32,64,.26), inset 0 1px 0 rgba(255,255,255,.7);
+  --sh-2:0 2px 4px rgba(17,32,64,.05), 0 22px 46px -24px rgba(17,32,64,.44), inset 0 1px 0 rgba(255,255,255,.8);
+  --sh-3:0 8px 20px rgba(17,32,64,.1), 0 44px 92px -42px rgba(17,32,64,.58), inset 0 1px 0 rgba(255,255,255,.86);
+  --sh-accent:0 10px 24px -12px rgba(224,83,63,.72), inset 0 1px 0 rgba(255,255,255,.34);
   --serif:"Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif;
   --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
 }
@@ -243,6 +246,151 @@ td,th{border-bottom:1px solid var(--line-soft)}
   .card{padding:14px 13px;border-radius:14px}
   .login-card{padding:22px 18px 18px}
   .kpi .v{font-size:21px}
+}
+
+/* ============================================================
+   v3.7.0 · Liquid Glass（与学生端同一套观感）
+   ============================================================ */
+body{
+  background:linear-gradient(180deg,#eef2fb,#e6ecf8 46%,#e9e6f6);
+  background-attachment:fixed;
+}
+body:before{
+  opacity:1;mix-blend-mode:normal;
+  background-image:
+    radial-gradient(42% 40% at 10% 6%, rgba(255,116,92,.92), transparent 70%),
+    radial-gradient(40% 38% at 92% 2%, rgba(78,138,255,.88), transparent 72%),
+    radial-gradient(46% 44% at 84% 90%, rgba(78,214,176,.74), transparent 72%),
+    radial-gradient(38% 40% at 4% 92%, rgba(168,120,255,.68), transparent 74%);
+  filter:blur(48px) saturate(156%);
+  transform:scale(1.12);
+  animation:aurora 38s ease-in-out infinite alternate;
+}
+body:after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:linear-gradient(180deg,rgba(255,255,255,.16),rgba(255,255,255,0) 46%,rgba(255,255,255,.12));
+}
+@keyframes aurora{
+  0%{transform:scale(1.12) translate3d(0,0,0) rotate(0deg)}
+  50%{transform:scale(1.19) translate3d(-2.2%,1.6%,0) rotate(5deg)}
+  100%{transform:scale(1.13) translate3d(2%,-1.8%,0) rotate(-4deg)}
+}
+
+/* 玻璃表面 */
+.kpi,.card,.bk,.acct-box,.login-card,.dlg{
+  -webkit-backdrop-filter:var(--blur);
+  backdrop-filter:var(--blur);
+  position:relative;
+}
+.kpi:before,.card:before,.login-card:before,.dlg:before{
+  content:"";position:absolute;left:14px;right:14px;top:0;height:1px;border-radius:2px;
+  background:linear-gradient(90deg,transparent,var(--glass-hi),transparent);
+  pointer-events:none;
+}
+.kpi{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 66%);
+  border:1px solid var(--line);
+  box-shadow:var(--sh-1);
+}
+.kpi:hover{border-color:var(--glass-hi);box-shadow:var(--sh-2);transform:translateY(-2px)}
+.card{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 62%);
+  border:1px solid var(--line);
+  box-shadow:var(--sh-1);
+}
+.login-card{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 58%);
+  border:1px solid var(--line);
+  box-shadow:var(--sh-3);
+}
+.bk,.acct-box{
+  background:rgba(255,255,255,.42);
+  border:1px solid var(--line);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.6);
+}
+.acct-box code{background:rgba(255,255,255,.6);border:1px solid var(--line-soft);border-radius:5px}
+.seal{
+  border-radius:13px;
+  background:linear-gradient(155deg,#ff9a80,var(--accent) 46%,var(--accent-deep));
+  box-shadow:0 10px 22px -12px rgba(224,83,63,.85),inset 0 1px 0 rgba(255,255,255,.6),inset 0 -10px 16px -12px rgba(0,0,0,.34);
+}
+.seal:after{inset:3px;border-color:rgba(255,255,255,.46);border-radius:10px}
+
+/* 表格 */
+.tblwrap{border:1px solid var(--line);border-radius:14px;background:rgba(255,255,255,.28)}
+th{
+  background:rgba(255,255,255,.5);
+  border-bottom:1px solid var(--line);
+  -webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);
+}
+td,th{border-bottom:1px solid var(--line-soft)}
+tbody tr:hover{background:rgba(255,255,255,.6)}
+tbody tr:last-child td{border-bottom:0}
+
+/* 按钮与表单 */
+.btn{border-radius:13px}
+.btn.primary{box-shadow:var(--sh-accent)}
+.btn.primary:hover{box-shadow:0 14px 30px -12px rgba(224,83,63,.85),inset 0 1px 0 rgba(255,255,255,.36)}
+.btn.ghost{
+  background:var(--glass);border-color:var(--line);color:var(--ink2);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.62);
+  -webkit-backdrop-filter:var(--blur);backdrop-filter:var(--blur);
+}
+.btn.ghost:hover{background:var(--glass-strong);border-color:var(--glass-hi);color:var(--ink)}
+input,.acct-ta,.acct-tools input{
+  background:var(--glass);border:1px solid var(--line);border-radius:12px;
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55);
+}
+input:focus,.acct-ta:focus{border-color:var(--accent);box-shadow:0 0 0 4px rgba(224,83,63,.14),inset 0 1px 0 rgba(255,255,255,.55)}
+.opbtn,.pager button{
+  background:var(--glass);border-color:var(--line);color:var(--ink2);border-radius:9px;
+  -webkit-backdrop-filter:blur(12px);backdrop-filter:blur(12px);
+}
+.opbtn:hover,.pager button:hover:not(:disabled){background:var(--glass-strong);border-color:var(--glass-hi);color:var(--accent)}
+.pill{background:rgba(255,255,255,.5);border:1px solid var(--line-soft);border-radius:7px;color:var(--ink2)}
+.pill.ok{background:var(--green-soft);color:var(--green);border-color:rgba(15,154,114,.3)}
+.pill.warn{background:rgba(240,170,60,.18);color:#a86a12;border-color:rgba(240,170,60,.34)}
+.pill.stop{background:var(--danger-soft);color:var(--accent);border-color:rgba(224,74,63,.3)}
+.btag{border-radius:6px;border:1px solid var(--line-soft)}
+.btag.b-waike{background:rgba(255,150,130,.26);color:#b23a2e}
+.btag.b-neike_xt{background:rgba(72,199,155,.22);color:#0b7e5c}
+.chip{background:rgba(255,255,255,.5);border:1px solid var(--line-soft);border-radius:6px;color:var(--ink2)}
+.chip i{color:#a06a3a}
+.row .track,.wq .bar,.bk .track{background:rgba(120,132,158,.2);box-shadow:inset 0 1px 2px rgba(17,32,64,.12)}
+.row .track > i{background:linear-gradient(90deg,#e0533f,#f7a06a)}
+.wq .bar > i{background:linear-gradient(90deg,#e0a45c,#f3cf92)}
+.bk .track > i{background:linear-gradient(90deg,#e0533f,#f7a06a)}
+.audit-li .a{background:rgba(255,255,255,.5);border:1px solid var(--line-soft);color:#a06a3a}
+.audit-li .a.bad{background:var(--danger-soft);color:var(--accent);border-color:rgba(224,74,63,.3)}
+
+/* 浮层 */
+.mask{background:rgba(17,25,45,.34);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.dlg{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 56%);
+  border:1px solid var(--line);
+  border-radius:22px;
+  box-shadow:var(--sh-3);
+}
+.atoast{
+  background:rgba(17,25,45,.82);color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:13px;
+  -webkit-backdrop-filter:saturate(160%) blur(18px);backdrop-filter:saturate(160%) blur(18px);
+}
+footer.note,.hint{color:var(--ink-4)}
+
+/* ---------- v3.7.1 · 滑动动效：弹窗自底部滑出，提示条上滑 ---------- */
+@keyframes sheetUp{from{opacity:0;transform:translate3d(0,30px,0) scale(.98)}to{opacity:1;transform:none}}
+.dlg{animation:sheetUp .3s cubic-bezier(.22,.68,.28,1) both}
+.atoast{transition:opacity .26s ease,transform .32s cubic-bezier(.22,.68,.28,1)}
+@media (prefers-reduced-motion: reduce){
+  .dlg{animation:none}
+}
+
+@media (prefers-reduced-motion: reduce){
+  body:before{animation:none}
+  .kpi:hover{transform:none}
+}
+@media (max-width:560px){
+  body:before{filter:blur(34px) saturate(120%)}
 }
 </style>
 </head>

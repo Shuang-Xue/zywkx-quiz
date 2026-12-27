@@ -243,6 +243,7 @@ function applySnap(sn){
 /* 回看只读缓存里的快照：不改已练题数、正确率与错题本 */
 function goBack(){
   if(!histBack.length || st.cur == null) return false;
+  navDir = -1;
   var here = snapNow();
   var sn = histBack.pop();
   histFwd.push(here); trimHist();
@@ -251,6 +252,7 @@ function goBack(){
 }
 function goForward(){
   if(!histFwd.length || st.cur == null) return false;
+  navDir = 1;
   var here = snapNow();
   var sn = histFwd.pop();
   pushHist(here);
@@ -259,6 +261,7 @@ function goForward(){
 }
 function serveNext(){
   clearAutoNext();
+  navDir = 1;
   pushHist(snapNow());          // 离开本题前把快照存进回看缓存
   st.picked = null; st.revealed = false; st.passed = false;
   padSel = 0;
@@ -349,6 +352,7 @@ function toggleMemoFilter(){
 function memoGo(step){
   var ids = memoList();
   if(!ids.length) return false;
+  navDir = step < 0 ? -1 : 1;
   var i = ids.indexOf(st.memoId);
   i = (i < 0) ? 0 : i + step;
   if(i < 0) i = 0;

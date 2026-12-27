@@ -250,6 +250,25 @@ function canSync(){
   return !!(currentUser && currentUser.id && currentUser.id !== "offline" && currentUser.id !== "demo");
 }
 
+/* 会话失效（401）：服务端明确说「请先登录」时，不能当网络故障反复重试，
+   否则会停在假登录态一直刷「同步失败」。清掉登录态并回到登录页。 */
+function handleSessionExpired(e){
+  if(!e || e.status !== 401) return false;
+  clearTimeout(pushTimer); pushTimer = null;
+  if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
+  retryCount = 0;
+  syncBlocked = true;
+  if(currentUser){
+    currentUser = null;
+    clearInterval(restTimer);
+    setSync("error", "登录已过期");
+    showAuth();
+    setAuthErr("登录状态已过期，请重新登录");
+    toast("登录状态已过期，请重新登录");
+  }
+  return true;
+}
+
 async function pushNow(silent, force){
   if(!canSync()) return;
   clearTimeout(pushTimer); pushTimer = null;
@@ -298,6 +317,7 @@ async function pushNow(silent, force){
     syncBlocked = false;
     lastSyncAt = Number(st.updatedAt) || 0;
   }catch(e){
+    if(handleSessionExpired(e)) return;
     setSync("error");
     if(!silent) console.warn("[sync] push failed", e && e.message ? e.message : e);
     scheduleRetry();
@@ -391,6 +411,7 @@ async function syncOnLogin(){
       await pushNow(true);
     }
   }catch(e){
+    if(handleSessionExpired(e)) return;
     syncBlocked = true;
     setSync("error");
     console.warn("[sync] load failed", e && e.message ? e.message : e);
@@ -424,7 +445,7 @@ async function pullRemote(){
       }
       applyRemoteState(remote);
     }
-  }catch(e){}
+  }catch(e){ handleSessionExpired(e); }
 }
 
 /* ---------- auth actions ---------- */

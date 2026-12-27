@@ -3,51 +3,56 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#b23a2e">
+<meta name="theme-color" content="#e9eef9">
 <meta http-equiv="Cache-Control" content="no-cache, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <title>医学题库 · 抽题练习</title>
 <style>
 :root{
-  /* 纸 · 墨 · 朱砂 —— 一套暖白纸面 + 墨色文字 + 朱砂强调的配色 */
-  --paper:#f4f1e9;
-  --paper-deep:#efeade;
-  --card:#ffffff;
-  --card-top:#fffefb;
-  --line:#e4ded1;
-  --ink:#201b15;
-  --ink2:#5b5346;
-  --ink3:#8d8475;
-  --ink-4:#9e9585;
-  --accent:#ad3628;
-  --accent-hi:#c14534;
-  --accent-deep:#8d2b1f;
-  --accent-soft:#fdf4f1;
-  --green:#2c7859;
-  --green-deep:#246448;
-  --green-soft:#f0f8f3;
-  --danger:#c24334;
-  --danger-soft:#fdf2ef;
-  --warn-soft:#fdf5e6;
-  --gold:#a0864f;
-  --gold-soft:#f7efe0;
-  --card-2:#fdfbf5;
-  --sunk:#f4efe3;
-  --sunk-2:#faf8f1;
-  --line-soft:#f2ede2;
-  --line-strong:#dbd2c0;
-  --tabs-bg:#e9e3d4;
-  --overlay:rgba(32,27,21,.46);
-  --glow-1:#fffdf7;
-  --glow-2:#f6f0e3;
+  /* 液态玻璃 —— 冷调极光底色 + 半透明磨砂面板 + 白色高光描边 */
+  --paper:#e9eef9;
+  --paper-deep:#dde5f5;
+  --card:rgba(255,255,255,.58);
+  --card-top:rgba(255,255,255,.74);
+  --card-2:rgba(255,255,255,.44);
+  --glass:rgba(255,255,255,.58);
+  --glass-strong:rgba(255,255,255,.76);
+  --glass-line:rgba(255,255,255,.62);
+  --glass-hi:rgba(255,255,255,.92);
+  --blur:saturate(180%) blur(22px);
+  --line:rgba(255,255,255,.62);
+  --line-soft:rgba(255,255,255,.42);
+  --line-strong:rgba(255,255,255,.92);
+  --ink:#121a2b;
+  --ink2:#475270;
+  --ink3:#76809b;
+  --ink-4:#8f98b0;
+  --accent:#e0533f;
+  --accent-hi:#f4715a;
+  --accent-deep:#c13d2c;
+  --accent-soft:rgba(224,83,63,.13);
+  --green:#0f9a72;
+  --green-deep:#0b7e5c;
+  --green-soft:rgba(15,154,114,.14);
+  --danger:#e04a3f;
+  --danger-soft:rgba(224,74,63,.14);
+  --warn-soft:rgba(240,170,60,.16);
+  --gold:#b3842f;
+  --gold-soft:rgba(216,172,90,.20);
+  --sunk:rgba(255,255,255,.42);
+  --sunk-2:rgba(255,255,255,.52);
+  --tabs-bg:rgba(255,255,255,.40);
+  --overlay:rgba(17,25,45,.34);
+  --glow-1:rgba(255,255,255,.9);
+  --glow-2:rgba(255,255,255,.62);
   /* 层次与圆角：所有阴影/圆角都从这里取，避免各处随手写死 */
-  --sh-1:0 1px 2px rgba(58,42,24,.05), 0 2px 8px -3px rgba(58,42,24,.07);
-  --sh-2:0 1px 2px rgba(58,42,24,.05), 0 10px 26px -14px rgba(58,42,24,.18);
-  --sh-3:0 2px 4px rgba(58,42,24,.06), 0 22px 58px -20px rgba(58,42,24,.26);
-  --sh-accent:0 6px 16px -8px rgba(173,54,40,.55);
-  --r-lg:20px;
-  --r-md:14px;
-  --r-sm:10px;
+  --sh-1:0 1px 1px rgba(17,32,64,.04), 0 8px 20px -12px rgba(17,32,64,.26), inset 0 1px 0 rgba(255,255,255,.7);
+  --sh-2:0 2px 4px rgba(17,32,64,.05), 0 22px 46px -24px rgba(17,32,64,.44), inset 0 1px 0 rgba(255,255,255,.8);
+  --sh-3:0 8px 20px rgba(17,32,64,.1), 0 44px 92px -42px rgba(17,32,64,.58), inset 0 1px 0 rgba(255,255,255,.86);
+  --sh-accent:0 10px 24px -12px rgba(224,83,63,.72), inset 0 1px 0 rgba(255,255,255,.34);
+  --r-lg:24px;
+  --r-md:18px;
+  --r-sm:13px;
   --fs:1;
   --serif:"Noto Serif SC","Source Han Serif SC","Songti SC","SimSun",serif;
   --sans:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
@@ -567,40 +572,45 @@ canvas#radar{width:100%;max-width:340px;height:300px;flex:1 1 250px}
 
 /* ---------- 主题：深色 ---------- */
 [data-theme="dark"]{
-  --paper:#14120e;
-  --paper-deep:#0f0d0a;
-  --card:#1e1a15;
-  --card-top:#221d17;
-  --line:#332d24;
-  --line-soft:#2a251d;
-  --line-strong:#443c30;
-  --ink:#efe8db;
-  --ink2:#bdb3a2;
-  --ink3:#8d8474;
-  --ink-4:#7a7263;
-  --gold:#c9a15c;
-  --gold-soft:#2a2419;
-  --accent:#d9604f;
-  --accent-hi:#e87562;
-  --accent-deep:#b8493a;
-  --accent-soft:#2c1a16;
-  --green:#5aa982;
-  --green-deep:#4b9470;
-  --green-soft:#17251e;
-  --danger:#e0705f;
-  --danger-soft:#2b1a17;
-  --warn-soft:#2a2419;
-  --card-2:#241f18;
-  --sunk:#2a251d;
-  --sunk-2:#231f18;
-  --tabs-bg:#201c16;
-  --overlay:rgba(0,0,0,.62);
-  --glow-1:#1b1712;
-  --glow-2:#181410;
-  --sh-1:0 1px 2px rgba(0,0,0,.3);
-  --sh-2:0 2px 12px rgba(0,0,0,.38);
-  --sh-3:0 18px 50px rgba(0,0,0,.52);
-  --sh-accent:0 6px 18px -8px rgba(217,96,79,.45);
+  --paper:#0a0f1d;
+  --paper-deep:#070b16;
+  --card:rgba(28,38,62,.52);
+  --card-top:rgba(40,52,82,.60);
+  --card-2:rgba(26,35,58,.46);
+  --glass:rgba(28,38,62,.52);
+  --glass-strong:rgba(40,52,82,.68);
+  --glass-line:rgba(255,255,255,.16);
+  --glass-hi:rgba(255,255,255,.30);
+  --blur:saturate(160%) blur(26px);
+  --line:rgba(255,255,255,.14);
+  --line-soft:rgba(255,255,255,.09);
+  --line-strong:rgba(255,255,255,.26);
+  --ink:#eef2fb;
+  --ink2:#b3bed7;
+  --ink3:#8794b0;
+  --ink-4:#717e99;
+  --gold:#e3bd7c;
+  --gold-soft:rgba(227,189,124,.16);
+  --accent:#ff8571;
+  --accent-hi:#ff9c88;
+  --accent-deep:#e4674f;
+  --accent-soft:rgba(255,133,113,.18);
+  --green:#48c79b;
+  --green-deep:#37ab83;
+  --green-soft:rgba(72,199,155,.18);
+  --danger:#ff8676;
+  --danger-soft:rgba(255,134,118,.16);
+  --warn-soft:rgba(240,180,80,.16);
+  --sunk:rgba(255,255,255,.07);
+  --sunk-2:rgba(255,255,255,.05);
+  --tabs-bg:rgba(255,255,255,.06);
+  --overlay:rgba(3,7,16,.62);
+  --glow-1:rgba(120,150,255,.24);
+  --glow-2:rgba(255,120,150,.18);
+  --sh-1:0 1px 1px rgba(0,0,0,.3), 0 10px 24px -14px rgba(0,0,0,.7), inset 0 1px 0 rgba(255,255,255,.08);
+  --sh-2:0 2px 6px rgba(0,0,0,.34), 0 26px 52px -26px rgba(0,0,0,.8), inset 0 1px 0 rgba(255,255,255,.1);
+  --sh-3:0 10px 24px rgba(0,0,0,.4), 0 48px 96px -44px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.12);
+  --sh-accent:0 12px 28px -14px rgba(255,133,113,.6), inset 0 1px 0 rgba(255,255,255,.24);
 }
 [data-theme="dark"] body{background:var(--paper);color:var(--ink)}
 [data-theme="dark"] body:before{opacity:.2}
@@ -751,6 +761,503 @@ canvas#radar{width:100%;max-width:340px;height:300px;flex:1 1 250px}
 .aifield select{width:100%;font-family:inherit;font-size:13px;padding:9px 11px;border-radius:9px;
   border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
 .aifield select:focus{outline:none;border-color:var(--accent)}
+
+/* ============================================================
+   v3.7.0 · Liquid Glass
+   极光底色 + 半透明磨砂面板 + 白色高光描边 + 冷调投影。
+   只覆盖观感，不改任何 class 名与 DOM 结构（?selftest=1 依赖）。
+   ============================================================ */
+
+/* ---------- 背景：两团缓慢流动的彩色光斑，透过玻璃产生折射感 ---------- */
+body{
+  background:var(--paper);
+  background-attachment:fixed;
+}
+body:before{
+  opacity:1;
+  mix-blend-mode:normal;
+  background-image:
+    radial-gradient(44% 42% at 12% 8%, rgba(255,116,92,.95), transparent 70%),
+    radial-gradient(42% 40% at 90% 4%, rgba(78,138,255,.92), transparent 72%),
+    radial-gradient(48% 46% at 80% 88%, rgba(78,214,176,.78), transparent 72%),
+    radial-gradient(40% 42% at 6% 90%, rgba(168,120,255,.72), transparent 74%);
+  filter:blur(48px) saturate(160%);
+  transform:scale(1.12);
+  animation:aurora 34s ease-in-out infinite alternate;
+}
+body:after{
+  content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
+  background:linear-gradient(180deg, rgba(255,255,255,.16), rgba(255,255,255,0) 46%, rgba(255,255,255,.12));
+}
+@keyframes aurora{
+  0%{transform:scale(1.12) translate3d(0,0,0) rotate(0deg)}
+  50%{transform:scale(1.2) translate3d(-2.4%,1.8%,0) rotate(6deg)}
+  100%{transform:scale(1.14) translate3d(2.2%,-2%,0) rotate(-5deg)}
+}
+
+/* ---------- 玻璃表面统一配方 ---------- */
+.stat,.card,.witem,.bank,.auth-card,.modal-card,
+.tabs,.aiout,.ex,.m-tip,.auth-note,.exam-timer,.exambar,.aiquota{
+  -webkit-backdrop-filter:var(--blur);
+  backdrop-filter:var(--blur);
+  position:relative;
+}
+/* 顶部高光：一条从左上扫到右下的白色细线，模拟玻璃边缘反光 */
+.card:before,.stat:before,.witem:before,.bank:before,
+.auth-card:before,.modal-card:before,.tabs:before{
+  content:"";position:absolute;left:14px;right:14px;top:0;height:1px;border-radius:2px;
+  background:linear-gradient(90deg,transparent,var(--glass-hi),transparent);
+  pointer-events:none;opacity:.9;
+}
+.card{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 62%);
+  border:1px solid var(--line);
+  box-shadow:var(--sh-2),0 0 0 1px rgba(96,120,170,.05);
+}
+.stat{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 66%);
+  border:1px solid var(--line);
+  box-shadow:var(--sh-1),0 0 0 1px rgba(96,120,170,.045);
+}
+.stat.click:hover{
+  border-color:var(--glass-hi);
+  box-shadow:var(--sh-2),0 0 0 1px rgba(96,120,170,.06);
+  transform:translateY(-2px);
+}
+.witem{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 70%);
+  border:1px solid var(--line);
+  box-shadow:var(--sh-1),0 0 0 1px rgba(96,120,170,.045);
+}
+.witem:hover{border-color:var(--glass-hi)}
+.witem[open]{box-shadow:var(--sh-2)}
+.bank{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 64%);
+  border:1px solid var(--line);
+  box-shadow:var(--sh-1),0 0 0 1px rgba(96,120,170,.045);
+}
+.bank:hover{border-color:var(--accent);box-shadow:var(--sh-2),0 0 0 1px rgba(224,83,63,.18);transform:translateY(-3px)}
+
+/* ---------- 牌子 / 导航 ---------- */
+.seal{
+  border-radius:14px;
+  background:linear-gradient(155deg,#ff9a80,var(--accent) 46%,var(--accent-deep));
+  box-shadow:0 10px 22px -12px rgba(224,83,63,.85),inset 0 1px 0 rgba(255,255,255,.6),inset 0 -10px 16px -12px rgba(0,0,0,.34);
+}
+.seal:after{inset:3px;border-color:rgba(255,255,255,.46);border-radius:11px}
+h1{letter-spacing:.01em}
+.tabs{
+  background:var(--tabs-bg);
+  border:1px solid var(--line);
+  padding:5px;
+  box-shadow:var(--sh-1);
+}
+.tab{border-radius:999px}
+.tab:hover{background:var(--glass);color:var(--ink)}
+.tab.on{
+  background:linear-gradient(180deg,rgba(255,255,255,.94),rgba(255,255,255,.78));
+  color:var(--ink);
+  box-shadow:0 1px 1px rgba(17,32,64,.06),0 10px 20px -12px rgba(17,32,64,.5),inset 0 1px 0 rgba(255,255,255,.9);
+}
+.badge{background:var(--sunk);color:var(--ink2)}
+.tab.on .badge{background:var(--accent);color:#fff;box-shadow:0 4px 10px -4px rgba(224,83,63,.8)}
+
+/* ---------- 题目卡与选项 ---------- */
+.opt,.exam-opt{
+  background:var(--card-2);
+  border:1px solid var(--line);
+  border-radius:var(--r-md);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.5);
+  transition:border-color .18s,background .18s,box-shadow .18s,transform .16s;
+}
+.opt:hover,.exam-opt:hover{
+  background:var(--glass-strong);
+  border-color:var(--glass-hi);
+  box-shadow:var(--sh-1);
+  transform:translateY(-1px);
+}
+.opt.locked:hover{transform:none}
+.opt .l,.exam-opt .l{
+  border-radius:10px;
+  background:var(--sunk);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.6);
+}
+.opt.sel,.exam-opt.sel{
+  background:var(--accent-soft);
+  border-color:var(--accent);
+  box-shadow:0 0 0 1px var(--accent) inset,0 10px 22px -16px rgba(224,83,63,.9);
+}
+.opt.ok{background:var(--green-soft);border-color:var(--green);box-shadow:0 0 0 1px var(--green) inset}
+.opt.no{background:var(--danger-soft);border-color:var(--danger);box-shadow:0 0 0 1px var(--danger) inset}
+.opt.sel .l,.opt.ok .l,.opt.no .l{box-shadow:0 6px 14px -8px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.4)}
+.opt.pad{box-shadow:0 0 0 2px var(--accent),0 0 0 6px rgba(224,83,63,.16)}
+.pill{background:var(--sunk);border:1px solid var(--line-soft);border-radius:8px;backdrop-filter:blur(8px)}
+.pill.hot{background:var(--accent-soft);border-color:rgba(224,83,63,.34);color:var(--accent)}
+.pill.fast{background:var(--warn-soft);color:#a86a12}
+.pill.combo{background:linear-gradient(135deg,rgba(255,196,110,.92),rgba(255,150,130,.92));color:#7a2c17}
+.offtag{background:var(--gold-soft);border-color:rgba(216,172,90,.42);border-radius:9px;backdrop-filter:blur(8px)}
+
+/* ---------- 按钮 ---------- */
+.btn{border-radius:var(--r-sm);letter-spacing:.01em}
+.btn.primary{
+  background:linear-gradient(180deg,var(--accent-hi),var(--accent) 55%,var(--accent-deep));
+  box-shadow:var(--sh-accent);
+}
+.btn.primary:hover{
+  background:linear-gradient(180deg,var(--accent),var(--accent-deep));
+  box-shadow:0 14px 30px -12px rgba(224,83,63,.85),inset 0 1px 0 rgba(255,255,255,.36);
+}
+.btn.ghost{
+  background:var(--glass);
+  border-color:var(--line);
+  color:var(--ink2);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.62);
+  backdrop-filter:var(--blur);
+}
+.btn.ghost:hover{background:var(--glass-strong);border-color:var(--glass-hi);color:var(--ink)}
+.btn.green{background:linear-gradient(180deg,#3fc79a,var(--green));box-shadow:0 10px 24px -14px rgba(15,154,114,.9),inset 0 1px 0 rgba(255,255,255,.32)}
+.btn.danger{border-color:rgba(224,74,63,.42)}
+.btn.danger:hover{background:var(--danger-soft)}
+.searchbtn,.bku,.aichips button,.goal-opts button,.rl-row .go,.sheet button,.code-btn,.syncbtn,.fb-pick{
+  background:var(--glass);
+  border-color:var(--line);
+  backdrop-filter:blur(14px);
+}
+.searchbtn:hover,.bku:hover,.aichips button:hover,.goal-opts button:hover,.rl-row .go:hover,.sheet button:hover,.code-btn:hover:not(:disabled){
+  background:var(--glass-strong);
+  border-color:var(--glass-hi);
+}
+.bku.on,.goal-opts button.on{
+  background:linear-gradient(180deg,var(--accent-hi),var(--accent));
+  border-color:transparent;
+  box-shadow:var(--sh-accent);
+}
+
+/* ---------- 表单 ---------- */
+.input,.m-nick-input,.fb-ta,.fb-contact,.aifield input,.aifield select,.wfilter select{
+  background:var(--glass);
+  border:1px solid var(--line);
+  border-radius:var(--r-sm);
+  backdrop-filter:blur(14px);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55);
+}
+.input:focus,.m-nick-input:focus,.fb-ta:focus,.fb-contact:focus,.aifield input:focus,.aifield select:focus{
+  border-color:var(--accent);
+  box-shadow:0 0 0 4px rgba(224,83,63,.14),inset 0 1px 0 rgba(255,255,255,.55);
+}
+.switch i{background:rgba(120,132,158,.42);box-shadow:inset 0 1px 2px rgba(17,32,64,.22)}
+.switch i:after{box-shadow:0 2px 6px rgba(17,32,64,.32),inset 0 1px 0 #fff}
+.switch input:checked + i{background:linear-gradient(160deg,#4fd0a2,var(--green));box-shadow:0 8px 18px -10px rgba(15,154,114,.9)}
+
+/* ---------- 解析 / 提示块 ---------- */
+.ex{
+  background:var(--card-2);
+  border:1px solid var(--line-soft);
+  border-left:3px solid var(--gold);
+  border-radius:0 var(--r-sm) var(--r-sm) 0;
+}
+.m-tip,.aiquota{background:var(--card-2);border:1px solid var(--line-soft);border-left:3px solid var(--gold);border-radius:0 var(--r-sm) var(--r-sm) 0}
+.aiquota.own{border-left-color:var(--green)}
+.aiout{background:var(--card-2);border:1px solid var(--line-soft);border-radius:var(--r-sm)}
+.auth-note{background:var(--card-2);border:1px solid var(--line-soft);border-radius:var(--r-sm)}
+.noimg{background:var(--danger-soft);border:1px solid rgba(224,74,63,.3);border-radius:10px}
+.exambar{background:var(--accent-soft);border:1px solid rgba(224,83,63,.28);border-radius:var(--r-md)}
+.exambar.today{background:var(--green-soft);border-color:rgba(15,154,114,.3)}
+.exambar.over{background:var(--sunk);border-color:var(--line)}
+
+/* ---------- 进度 / 统计 ---------- */
+.bar,.bk-bar,.rl-row .tr,.exh-bar{background:rgba(120,132,158,.22);box-shadow:inset 0 1px 2px rgba(17,32,64,.12)}
+.bar > i{background:linear-gradient(90deg,#0f9a72,#7ee0b8);box-shadow:0 0 12px -2px rgba(15,154,114,.6)}
+.bk-bar > i{background:linear-gradient(90deg,#e0533f,#f7a06a);box-shadow:0 0 12px -2px rgba(224,83,63,.55)}
+.exh-bar > i{background:linear-gradient(90deg,#e0533f,#e1a15a)}
+.rl-row .tr i{background:linear-gradient(90deg,#0f9a72,#7ee0b8)}
+
+/* ---------- 打卡日历 ---------- */
+.cal .cell{background:rgba(255,255,255,.44);border:1px solid rgba(255,255,255,.55);border-radius:9px}
+.cal .cell.l1{background:rgba(255,158,128,.36);color:#8d4536;border-color:rgba(255,158,128,.5)}
+.cal .cell.l2{background:rgba(255,140,110,.56);color:#6d2f22;border-color:rgba(255,140,110,.6)}
+.cal .cell.l3{background:linear-gradient(160deg,rgba(240,120,95,.92),rgba(224,83,63,.96));color:#fff;border-color:transparent}
+.cal .cell.done{background:linear-gradient(160deg,var(--accent-hi),var(--accent));color:#fff;border-color:transparent;box-shadow:0 8px 18px -10px rgba(224,83,63,.9)}
+.cal .cell.today{outline:2px solid var(--gold);outline-offset:2px}
+
+/* ---------- 浮层：登录 / 弹窗 / 吐司 ---------- */
+.auth{
+  background:rgba(255,255,255,.12);
+  -webkit-backdrop-filter:saturate(170%) blur(10px);
+  backdrop-filter:saturate(170%) blur(10px);
+}
+.auth-card{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 58%);
+  border:1px solid var(--line);
+  box-shadow:var(--sh-3);
+}
+.modal{background:var(--overlay);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
+.modal-card{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 52%);
+  border:1px solid var(--line);
+  box-shadow:var(--sh-3);
+}
+#toast{
+  background:rgba(17,25,45,.82);
+  -webkit-backdrop-filter:saturate(160%) blur(18px);
+  backdrop-filter:saturate(160%) blur(18px);
+  border:1px solid rgba(255,255,255,.18);
+  border-radius:var(--r-sm);
+  box-shadow:0 18px 40px -18px rgba(0,0,0,.6),inset 0 1px 0 rgba(255,255,255,.16);
+}
+.avatar{background:rgba(255,255,255,.6);color:#8a6f45;border:1px solid var(--line)}
+
+/* ---------- v3.7.1 · 滑动动效：换题 / 换页签横向推入，弹层与提示自底部滑出 ---------- */
+@keyframes slideNext{from{opacity:0;transform:translate3d(30px,0,0)}to{opacity:1;transform:none}}
+@keyframes slidePrev{from{opacity:0;transform:translate3d(-30px,0,0)}to{opacity:1;transform:none}}
+.slide-next{animation:slideNext .32s cubic-bezier(.22,.68,.28,1) both}
+.slide-prev{animation:slidePrev .32s cubic-bezier(.22,.68,.28,1) both}
+@keyframes sheetUp{from{opacity:0;transform:translate3d(0,34px,0) scale(.98)}to{opacity:1;transform:none}}
+.modal-card{animation:sheetUp .3s cubic-bezier(.22,.68,.28,1) both}
+#toast{
+  transform:translate(-50%,0) translate3d(0,22px,0);
+  transition:opacity .26s ease,transform .32s cubic-bezier(.22,.68,.28,1);
+}
+#toast.show{transform:translate(-50%,0)}
+@media (prefers-reduced-motion: reduce){
+  .slide-next,.slide-prev,.modal-card{animation:none}
+  #toast{transition:opacity .2s}
+}
+@media (max-width:640px){
+  @keyframes slideNext{from{opacity:0;transform:translate3d(18px,0,0)}to{opacity:1;transform:none}}
+  @keyframes slidePrev{from{opacity:0;transform:translate3d(-18px,0,0)}to{opacity:1;transform:none}}
+}
+.fx-word{color:var(--accent);text-shadow:0 2px 0 rgba(255,255,255,.7),0 0 26px rgba(224,83,63,.34)}
+
+/* ---------- 深色下的玻璃修正 ---------- */
+[data-theme="dark"] body{background:var(--paper)}
+[data-theme="dark"] body:before{opacity:.4;filter:blur(66px) saturate(112%)}
+[data-theme="dark"] body:after{background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,0) 46%,rgba(0,0,0,.24))}
+[data-theme="dark"] .card,[data-theme="dark"] .stat,[data-theme="dark"] .witem,[data-theme="dark"] .bank,
+[data-theme="dark"] .modal-card,[data-theme="dark"] .auth-card{
+  background:linear-gradient(157deg,var(--card-top),var(--card) 64%);
+  border-color:var(--line);
+  box-shadow:var(--sh-2);
+}
+[data-theme="dark"] .modal-card{box-shadow:var(--sh-3)}
+[data-theme="dark"] .card:before,[data-theme="dark"] .stat:before,[data-theme="dark"] .witem:before,
+[data-theme="dark"] .bank:before,[data-theme="dark"] .modal-card:before,[data-theme="dark"] .tabs:before{
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.34),transparent)
+}
+[data-theme="dark"] .tab.on{
+  background:linear-gradient(180deg,rgba(255,255,255,.22),rgba(255,255,255,.12));
+  color:#fff;
+  box-shadow:0 1px 1px rgba(0,0,0,.3),0 12px 24px -14px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.28);
+}
+[data-theme="dark"] .tab:hover{background:rgba(255,255,255,.1)}
+[data-theme="dark"] .opt,[data-theme="dark"] .exam-opt{background:rgba(255,255,255,.055);box-shadow:inset 0 1px 0 rgba(255,255,255,.09)}
+[data-theme="dark"] .opt:hover,[data-theme="dark"] .exam-opt:hover{background:rgba(255,255,255,.11);border-color:var(--glass-hi)}
+[data-theme="dark"] .btn.ghost,[data-theme="dark"] .searchbtn,[data-theme="dark"] .bku,
+[data-theme="dark"] .aichips button,[data-theme="dark"] .goal-opts button,
+[data-theme="dark"] .sheet button,[data-theme="dark"] .code-btn,[data-theme="dark"] .syncbtn,
+[data-theme="dark"] .fb-pick,[data-theme="dark"] .rl-row .go{
+  background:rgba(255,255,255,.07);border-color:var(--line);color:var(--ink2);box-shadow:inset 0 1px 0 rgba(255,255,255,.1)
+}
+[data-theme="dark"] .btn.ghost:hover,[data-theme="dark"] .searchbtn:hover,[data-theme="dark"] .bku:hover,
+[data-theme="dark"] .aichips button:hover,[data-theme="dark"] .goal-opts button:hover,
+[data-theme="dark"] .sheet button:hover,[data-theme="dark"] .rl-row .go:hover{
+  background:rgba(255,255,255,.13);border-color:var(--glass-hi);color:var(--ink)
+}
+
+/* ---------- v3.8.0 · 液体玻璃选中胶囊 / 玻璃开关 ----------
+   位移交给 transition（弹簧曲线），拉伸交给 @keyframes（线性）：
+   两者分开写，拉伸峰值才落在途中，而不是快到终点时把人甩出轨道。
+   只动 translate / scale / opacity；backdrop-filter 只给当前高亮层。 */
+:root{
+  --gl-dur:620ms;
+  --gl-spring:cubic-bezier(.34,1.56,.64,1);   /* 老浏览器回退 */
+  --gl-glass:linear-gradient(160deg,rgba(255,255,255,.62),rgba(255,255,255,.34));
+  --gl-glass-line:rgba(255,255,255,.72);
+}
+@supports (transition-timing-function:linear(0,1)){
+  :root{
+    --gl-spring:linear(0,0.02 3%,0.08 6.5%,0.21 10%,0.43 14%,0.66 18%,0.84 22%,0.96 26%,1.03 30.5%,1.056 35%,1.062 39%,1.056 44%,1.04 50%,1.02 57%,1.008 64%,1.001 72%,0.998 80%,1);
+  }
+}
+.opts{position:relative}
+.opts.liquid .opt{z-index:1}
+.gl-cap{
+  position:absolute;left:0;right:0;top:0;z-index:0;pointer-events:none;
+  height:var(--gh,0px);transform:translate3d(0,var(--gy,0px),0);
+  transition:transform var(--gl-dur) var(--gl-spring);
+  will-change:transform;
+}
+.gl-cap[hidden]{display:none}
+.gl-liq{
+  position:absolute;inset:0;border-radius:var(--r-sm);overflow:hidden;
+  transform-origin:center top;                 /* 向下滑：从顶边拉长 */
+  background:linear-gradient(160deg,rgba(255,255,255,.74),rgba(224,83,63,.10));
+  border:1px solid rgba(224,83,63,.28);
+  box-shadow:var(--sh-1),0 0 0 1px rgba(96,120,170,.05);
+  -webkit-backdrop-filter:var(--blur);
+  backdrop-filter:var(--blur);
+  transition:background .42s ease,border-color .42s ease,box-shadow .42s ease;
+}
+.gl-cap.up .gl-liq{transform-origin:center bottom}  /* 向上滑：从底边拉长 */
+.gl-cap.go .gl-liq{animation:glStretchY var(--gl-dur) linear both}
+@keyframes glStretchY{
+  0%{transform:scaleY(1)}
+  38%{transform:scaleY(1.14)}
+  74%{transform:scaleY(.96)}
+  100%{transform:scaleY(1)}
+}
+.gl-ref{
+  position:absolute;inset:0;opacity:.34;pointer-events:none;border-radius:inherit;
+  background:radial-gradient(120% 90% at 20% 0%,rgba(255,255,255,.9),transparent 62%),
+             radial-gradient(90% 70% at 88% 100%,rgba(180,205,255,.5),transparent 66%);
+}
+.gl-cap.go .gl-ref{animation:glRefract var(--gl-dur) ease-in-out both}
+@keyframes glRefract{0%{opacity:.34}42%{opacity:.86}100%{opacity:.4}}
+.gl-shine{
+  position:absolute;left:0;right:0;top:-40%;height:180%;opacity:0;pointer-events:none;
+  background:linear-gradient(180deg,transparent 32%,rgba(255,255,255,.92) 50%,transparent 68%);
+}
+.gl-cap.go .gl-shine{animation:glSweepY var(--gl-dur) linear both}
+@keyframes glSweepY{
+  0%{opacity:0;transform:translate3d(0,-52%,0)}
+  22%{opacity:.9}
+  72%{opacity:.34}
+  100%{opacity:0;transform:translate3d(0,52%,0)}
+}
+/* 判分后：正确答案落在绿色染色玻璃上，选错的落红色 */
+.gl-cap.correct .gl-liq{
+  background:linear-gradient(160deg,rgba(52,196,152,.34),rgba(15,154,114,.20));
+  border-color:rgba(140,235,200,.9);
+  box-shadow:0 12px 30px -14px rgba(15,154,114,.5),inset 0 1px 0 rgba(255,255,255,.85);
+}
+.gl-cap.bad .gl-liq{
+  background:linear-gradient(160deg,rgba(255,255,255,.62),rgba(214,69,69,.20));
+  border-color:rgba(226,120,110,.55);
+  box-shadow:0 12px 30px -16px rgba(197,52,42,.45),inset 0 1px 0 rgba(255,255,255,.8);
+}
+/* 胶囊接替原静态底色：选中/答对不再铺一层实色块 */
+.opts.liquid .opt.sel,
+.opts.liquid .opt.ok,
+.opts.liquid .opt.sel:hover,
+.opts.liquid .opt.ok:hover,
+.opts.liquid .opt.locked.sel:hover,
+.opts.liquid .opt.locked.ok:hover{background:none;box-shadow:none;border-color:transparent}
+.opts.liquid .opt.sel:before,
+.opts.liquid .opt.ok:before{opacity:0}
+/* 对勾：自动描边出现 */
+.opt .mark{display:inline-flex;align-items:center;justify-content:center}
+.opt .mark svg{width:17px;height:17px;display:block}
+.opt .mark path{
+  fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round;
+  stroke-dasharray:26;stroke-dashoffset:26;
+}
+.opt.ok .mark path{animation:glDraw .5s cubic-bezier(.25,.8,.3,1) .04s both}
+@keyframes glDraw{from{stroke-dashoffset:26}to{stroke-dashoffset:0}}
+/* ---------- 玻璃开关：旋钮被拉长，轨道填充靛蓝 ---------- */
+.switch{width:48px;height:28px}
+.switch i{
+  position:absolute;inset:0;border-radius:999px;overflow:hidden;
+  background:rgba(116,136,176,.22);border:1px solid rgba(96,120,170,.24);
+  box-shadow:inset 0 1px 3px rgba(30,50,90,.12);
+  -webkit-backdrop-filter:saturate(170%) blur(10px);
+  backdrop-filter:saturate(170%) blur(10px);
+  transition:background .3s ease,border-color .3s ease;
+}
+.switch i:after{display:none}                     /* 旧旋钮让位给可拉伸的 b */
+.switch i:before{
+  content:"";position:absolute;inset:0;border-radius:inherit;transform-origin:left center;
+  transform:scaleX(0);background:linear-gradient(120deg,#4b5bd6,#7080f2);
+  transition:transform var(--gl-dur) var(--gl-spring);
+}
+.switch input:checked + i{background:rgba(116,136,176,.22)}
+.switch input:checked + i:before{transform:scaleX(1)}
+.switch i > b{
+  position:absolute;left:4px;top:4px;width:20px;height:20px;border-radius:50%;
+  transform:translate3d(0,0,0);
+  transition:transform var(--gl-dur) var(--gl-spring);
+  will-change:transform;
+}
+.switch input:checked + i > b{transform:translate3d(18px,0,0)}
+.switch i > b:before{
+  content:"";position:absolute;inset:0;border-radius:50%;
+  transform-origin:left center;                   /* 开：朝左支点拉长 */
+  background:linear-gradient(150deg,#fff,rgba(255,255,255,.86));
+  border:1px solid rgba(255,255,255,.9);
+  box-shadow:0 3px 8px -3px rgba(24,36,70,.32),inset 0 1px 0 #fff;
+}
+.switch.off-dir i > b:before{transform-origin:right center}  /* 关：朝右支点拉长 */
+.switch.stretching i > b:before{animation:glStretchX var(--gl-dur) linear both}
+@keyframes glStretchX{
+  0%{transform:scaleX(1)}
+  36%{transform:scaleX(1.3)}
+  74%{transform:scaleX(.95)}
+  100%{transform:scaleX(1)}
+}
+/* 深色 */
+[data-theme="dark"] .gl-liq{
+  background:linear-gradient(160deg,rgba(255,255,255,.16),rgba(255,255,255,.07));
+  border-color:rgba(255,255,255,.2);
+  box-shadow:0 10px 26px -16px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.16);
+}
+[data-theme="dark"] .gl-cap.correct .gl-liq{
+  background:linear-gradient(160deg,rgba(52,196,152,.26),rgba(15,154,114,.16));
+  border-color:rgba(120,235,195,.5);
+}
+[data-theme="dark"] .switch i{background:rgba(255,255,255,.12);border-color:rgba(255,255,255,.16)}
+[data-theme="dark"] .switch input:checked + i{background:rgba(255,255,255,.12)}
+/* 减少动态效果 */
+@media (prefers-reduced-motion: reduce){
+  .gl-cap,.gl-liq,.switch i,.switch i:before,.switch i > b{transition-duration:1ms!important}
+  .gl-cap.go .gl-liq,.gl-cap.go .gl-ref,.gl-cap.go .gl-shine,
+  .switch.stretching i > b:before,.opt.ok .mark path{animation:none!important}
+  .opt.ok .mark path{stroke-dashoffset:0}
+}
+[data-theme="dark"] .input,[data-theme="dark"] .m-nick-input,[data-theme="dark"] .fb-ta,
+[data-theme="dark"] .fb-contact,[data-theme="dark"] .aifield input,[data-theme="dark"] .aifield select,
+[data-theme="dark"] .wfilter select{
+  background:rgba(255,255,255,.07);border-color:var(--line);color:var(--ink);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.08)
+}
+[data-theme="dark"] .wfilter select option{background:#141c30;color:#eef2fb}
+[data-theme="dark"] .ex,[data-theme="dark"] .m-tip,[data-theme="dark"] .aiout,
+[data-theme="dark"] .auth-note,[data-theme="dark"] .aiquota{
+  background:rgba(255,255,255,.055);border-color:var(--line-soft);border-left-color:var(--gold)
+}
+[data-theme="dark"] .seal{box-shadow:0 10px 22px -12px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.42)}
+[data-theme="dark"] .cal .cell{background:rgba(255,255,255,.07);border-color:rgba(255,255,255,.1);color:var(--ink-4)}
+[data-theme="dark"] .cal .cell.l1{background:rgba(255,150,120,.24);color:#f0c3b6}
+[data-theme="dark"] .cal .cell.l2{background:rgba(255,140,110,.42);color:#ffdccc}
+[data-theme="dark"] .cal .cell.l3{background:linear-gradient(160deg,rgba(255,140,110,.9),rgba(224,83,63,.95));color:#fff}
+[data-theme="dark"] .cal .cell.done{background:linear-gradient(160deg,var(--accent-hi),var(--accent));color:#1a1208}
+[data-theme="dark"] .bar,[data-theme="dark"] .bk-bar,[data-theme="dark"] .rl-row .tr,[data-theme="dark"] .exh-bar{
+  background:rgba(255,255,255,.1);box-shadow:inset 0 1px 2px rgba(0,0,0,.35)
+}
+[data-theme="dark"] .avatar{background:rgba(255,255,255,.12);color:#f0d3a4;border-color:var(--line)}
+[data-theme="dark"] .auth{background:rgba(10,15,29,.5)}
+[data-theme="dark"] #toast{background:rgba(238,242,251,.92);color:#0b1020;border-color:rgba(255,255,255,.6)}
+[data-theme="dark"] .pill.combo{background:linear-gradient(135deg,rgba(255,196,110,.9),rgba(255,150,130,.9));color:#5c210f}
+[data-theme="dark"] .pill.fast{color:#f0c06a}
+[data-theme="dark"] .verdict.pass{color:var(--gold)}
+[data-theme="dark"] .result-grid div{background:rgba(255,255,255,.06)}
+[data-theme="dark"] .wbody .opt:hover{background:rgba(255,255,255,.055);border-color:var(--line)}
+[data-theme="dark"] .sres:hover{background:rgba(255,255,255,.07)}
+[data-theme="dark"] .fb-thumb{background:rgba(255,255,255,.07);border-color:var(--line)}
+[data-theme="dark"] .wechat{background:rgba(72,199,155,.14);border-color:rgba(72,199,155,.34);color:#8fe6c4}
+[data-theme="dark"] .wechat:hover{background:rgba(72,199,155,.22)}
+[data-theme="dark"] .linkbtn.star.on{color:var(--gold)}
+
+/* ---------- 性能与无障碍 ---------- */
+@media (prefers-reduced-motion: reduce){
+  body:before{animation:none}
+  .opt:hover,.exam-opt:hover,.stat.click:hover,.bank:hover{transform:none}
+}
+@media (max-width:640px){
+  .card{border-radius:22px;padding:17px 15px 19px}
+  .opt{border-radius:14px}
+  .tabs{-webkit-backdrop-filter:saturate(170%) blur(16px);backdrop-filter:saturate(170%) blur(16px)}
+  body:before{filter:blur(34px) saturate(120%)}
+  .modal-card,.auth-card{border-radius:22px}
+}
 </style>
 <script>
 window.__OFFLINE__ = true;
@@ -816,7 +1323,7 @@ document.documentElement.classList.add("offline");
   <main id="view"></main>
 
   <footer class="tip">
-    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.6.2</span><br>
+    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.8.0</span><br>
     键盘：<b>A–E</b> 选项 · <b>Enter</b> 提交 / 下一题 · <b>N</b> 不会<br>
     <button class="linkbtn" id="btnFeedback" type="button">联系开发者 · 反馈问题</button>
   </footer>
@@ -1363,6 +1870,7 @@ function applySnap(sn){
 /* 回看只读缓存里的快照：不改已练题数、正确率与错题本 */
 function goBack(){
   if(!histBack.length || st.cur == null) return false;
+  navDir = -1;
   var here = snapNow();
   var sn = histBack.pop();
   histFwd.push(here); trimHist();
@@ -1371,6 +1879,7 @@ function goBack(){
 }
 function goForward(){
   if(!histFwd.length || st.cur == null) return false;
+  navDir = 1;
   var here = snapNow();
   var sn = histFwd.pop();
   pushHist(here);
@@ -1379,6 +1888,7 @@ function goForward(){
 }
 function serveNext(){
   clearAutoNext();
+  navDir = 1;
   pushHist(snapNow());          // 离开本题前把快照存进回看缓存
   st.picked = null; st.revealed = false; st.passed = false;
   padSel = 0;
@@ -1469,6 +1979,7 @@ function toggleMemoFilter(){
 function memoGo(step){
   var ids = memoList();
   if(!ids.length) return false;
+  navDir = step < 0 ? -1 : 1;
   var i = ids.indexOf(st.memoId);
   i = (i < 0) ? 0 : i + step;
   if(i < 0) i = 0;
@@ -2293,7 +2804,57 @@ function restart(){
 }
 
 /* ---------- render ---------- */
+/* ---------- 视图切换：横向滑动 ---------- */
+var lastTab = null, lastQ = null, navDir = 1;
+function slideView(el, dir){
+  if(!el) return;
+  el.classList.remove("slide-next", "slide-prev");
+  void el.offsetWidth;              // 强制重排，让同一元素上的动画能重放
+  el.classList.add(dir < 0 ? "slide-prev" : "slide-next");
+}
+/* 只在「换页签」或「换题」时滑动；判分、改设置等原地刷新不重放 */
+function slideAfter(prevTab, prevQ){
+  var view = document.getElementById("view");
+  if(!view) return;
+  if(st.tab !== prevTab) slideView(view, 1);
+  else if(st.cur !== prevQ) slideView(view, navDir);
+}
+/* ---------- 液体玻璃选中胶囊（v3.8.0） ----------
+   位置：交给 .gl-cap 的 transition（弹簧曲线）；
+   拉伸：交给 .gl-liq 的 @keyframes（线性）。两者分开，拉伸峰值才会落在途中。
+   几何全部用 translate/height，不用 top/left。 */
+var capPicked = null, capQ = null, capY = 0, capH = 0;
+function syncCapsule(){
+  var cap = document.getElementById("glCap");
+  if(!cap) return;
+  var wrap = cap.parentNode;
+  var opts = wrap ? wrap.querySelectorAll(".opt") : [];
+  var idx = (st.picked != null) ? st.picked : -1;
+  if(idx < 0 || !opts[idx] || !wrap){ cap.hidden = true; capPicked = null; return; }
+  var row = opts[idx];
+  var y = row.offsetTop, h = row.offsetHeight;
+  var prev = capPicked, sameQ = (capQ === st.cur);
+  cap.hidden = false;
+  // render() 会重建 #view，新节点没有上一帧的 transform：
+  // 先把它放回上次的几何位置并强制落一帧，再改到新位置，位移才有「滑过去」而不是从顶部跳。
+  if(prev !== null && sameQ && prev !== idx){
+    cap.style.setProperty("--gy", capY + "px");
+    cap.style.setProperty("--gh", capH + "px");
+    void cap.offsetWidth;
+  }
+  cap.style.setProperty("--gy", y + "px");
+  cap.style.setProperty("--gh", h + "px");
+  capPicked = idx; capQ = st.cur; capY = y; capH = h;
+  if(prev === null || !sameQ) return;   // 首帧 / 换题：直接落位，不播拉伸
+  if(prev === idx) return;              // 原地刷新（判分、收藏）：不重放
+  cap.classList.toggle("up", idx < prev);
+  cap.classList.remove("go");
+  void cap.offsetWidth;                 // 强制重排，让动画能重放
+  cap.classList.add("go");
+}
 function render(){
+  var _pt = lastTab, _pq = lastQ;
+  lastTab = st.tab; lastQ = st.cur;
   applyAppearance();
   var _tt = document.getElementById("totalTxt");
   if(_tt) _tt.textContent = (st.tab === "banks") ? ((BANK_MAP[st.activeBank] || {}).count || 0) : TOTAL;
@@ -2314,16 +2875,18 @@ function render(){
   var view = document.getElementById("view");
   var statsEl = document.getElementById("stats");
   if(statsEl) statsEl.style.display = (st.tab === "banks") ? "none" : "";
-  if(st.tab === "banks"){ view.innerHTML = banksHTML(); bindBanks(); return; }
-  if(st.tab === "exam"){ view.innerHTML = examHTML(); bindExam(); return; }
-  if(st.tab === "marks"){ view.innerHTML = marksHTML(); bindMarks(); return; }
-  if(st.tab === "me"){ view.innerHTML = meHTML(); bindMe(); return; }
-  if(st.tab === "wrong"){ view.innerHTML = wrongHTML(); bindWrong(); return; }
-  if(st.tab === "practice" && st.settings && st.settings.memo){ view.innerHTML = memoHTML(); bindMemo(); return; }
+  if(st.tab === "banks"){ view.innerHTML = banksHTML(); bindBanks(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "exam"){ view.innerHTML = examHTML(); bindExam(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "marks"){ view.innerHTML = marksHTML(); bindMarks(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "me"){ view.innerHTML = meHTML(); bindMe(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "wrong"){ view.innerHTML = wrongHTML(); bindWrong(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "practice" && st.settings && st.settings.memo){ view.innerHTML = memoHTML(); bindMemo(); slideAfter(_pt, _pq); return; }
   if(st.cur == null && !st.review && st.queue.length){ serveNext(); return; }
-  if(st.cur == null){ view.innerHTML = endHTML(); bindEnd(); return; }
+  if(st.cur == null){ view.innerHTML = endHTML(); bindEnd(); slideAfter(_pt, _pq); return; }
   view.innerHTML = questionHTML();
+  slideAfter(_pt, _pq);
   bindQuestion();
+  syncCapsule();
   if(padRAF) padHighlight();
 }
 function renderStats(){
@@ -2394,12 +2957,20 @@ function questionHTML(){
   }
 
   var opts = "";
+  // 液体玻璃选中胶囊（v3.8.0）：位移走 transition（弹簧），拉伸走 @keyframes（线性）
+  var _pickTo = (st.picked != null) ? st.picked : -1;
+  var _capOn = (_pickTo >= 0);
+  var _capCorrect = st.revealed && st.picked === q.answer;
+  var _capBad = st.revealed && st.picked != null && st.picked !== q.answer;
+  opts += '<div class="gl-cap' + (_capCorrect ? ' correct' : (_capBad ? ' bad' : '')) + '" id="glCap"' + (_capOn ? '' : ' hidden') + '>'
+        +   '<div class="gl-liq"><i class="gl-ref"></i><i class="gl-shine"></i></div>'
+        + '</div>';
   for(var i=0;i<q.options.length;i++){
     var cls = "opt";
     var mark = "";
     if(st.revealed){
       cls += " locked";
-      if(i === q.answer){ cls += " ok"; mark = '<span class="mark">✓</span>'; }
+      if(i === q.answer){ cls += " ok"; mark = '<span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.6l4.2 4.2L19 7"/></svg></span>'; }
       else if(st.picked === i){ cls += " no"; mark = '<span class="mark">✕</span>'; }
       else { cls += " dim"; }
     }else if(st.picked === i){
@@ -2449,7 +3020,7 @@ function questionHTML(){
        +   (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，无法准确作答（已从随机抽题中排除）。若通过检索/收藏进入，建议跳过或对照教材原图。</div>' : '')
        +   offTag(q)
        +   '<div class="stem">' + esc(stem) + '</div>'
-       +   '<div class="opts">' + opts + '</div>'
+       +   '<div class="opts liquid">' + opts + '</div>'
        +   '<div class="actions">' + actions + '</div>'
        +   (st.revealed ? feedbackHTML(q) : "")
        + '</div>';
@@ -3330,6 +3901,25 @@ function canSync(){
   return !!(currentUser && currentUser.id && currentUser.id !== "offline" && currentUser.id !== "demo");
 }
 
+/* 会话失效（401）：服务端明确说「请先登录」时，不能当网络故障反复重试，
+   否则会停在假登录态一直刷「同步失败」。清掉登录态并回到登录页。 */
+function handleSessionExpired(e){
+  if(!e || e.status !== 401) return false;
+  clearTimeout(pushTimer); pushTimer = null;
+  if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
+  retryCount = 0;
+  syncBlocked = true;
+  if(currentUser){
+    currentUser = null;
+    clearInterval(restTimer);
+    setSync("error", "登录已过期");
+    showAuth();
+    setAuthErr("登录状态已过期，请重新登录");
+    toast("登录状态已过期，请重新登录");
+  }
+  return true;
+}
+
 async function pushNow(silent, force){
   if(!canSync()) return;
   clearTimeout(pushTimer); pushTimer = null;
@@ -3378,6 +3968,7 @@ async function pushNow(silent, force){
     syncBlocked = false;
     lastSyncAt = Number(st.updatedAt) || 0;
   }catch(e){
+    if(handleSessionExpired(e)) return;
     setSync("error");
     if(!silent) console.warn("[sync] push failed", e && e.message ? e.message : e);
     scheduleRetry();
@@ -3471,6 +4062,7 @@ async function syncOnLogin(){
       await pushNow(true);
     }
   }catch(e){
+    if(handleSessionExpired(e)) return;
     syncBlocked = true;
     setSync("error");
     console.warn("[sync] load failed", e && e.message ? e.message : e);
@@ -3504,7 +4096,7 @@ async function pullRemote(){
       }
       applyRemoteState(remote);
     }
-  }catch(e){}
+  }catch(e){ handleSessionExpired(e); }
 }
 
 /* ---------- auth actions ---------- */
@@ -3955,8 +4547,8 @@ async function sendFeedback(){
 }
 
 /* ---------- v1.0：版本标记与更新公告 ---------- */
-var VER = "3.6.2", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
-var UPDATE_NOTICE = {"version":"3.6.2","title":"题库标注：非外科题目标识","sub":"不删题、不改答案，只在题干上方加一条提示，避免把妇科、儿科题当成外科考点。","items":["「中医外科学」题库中混入的妇科、儿科题干，答题页、背题页、模拟考试与检索结果都会显示「可能非本库题目 · 妇科 / 儿科」提示","标注由构建脚本按题干关键词自动识别，覆盖 43 道题（妇科 27、儿科 16）；题号、选项、答案与解析完全不变，练习进度与错题本不受影响","同批核对同学反馈的第 452 题（id 450，恶阻脾胃虚弱证）与第 553 题（id 551，胎萎不长病因），答案与解析均正确，无需修改"]};                // 公告内容单一来源 app/notice.json（构建注入）
+var VER = "3.8.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
+var UPDATE_NOTICE = {"version":"3.8.0","title":"动效升级：液态玻璃胶囊与玻璃开关","sub":"选项高亮、正确提示与设置开关都换成了会「流动」的液态玻璃。","items":["点选选项时，半透明玻璃胶囊沿弹簧曲线滑过去，途中像液体一样被拉长，到位轻微回弹；向上切换时支点自动换成底边，朝前进方向拉伸","滑动过程中玻璃内部折射与边缘高光同步变化，另有一道光带扫过胶囊","答对后胶囊变成绿色染色玻璃，对勾用描边动画一笔画出","学习设置里的开关换成玻璃旋钮：左右滑动时被拉长，轨道填充靛蓝，关闭方向同样会朝前拉长","位置与拉伸拆开实现（位移走弹簧曲线、拉伸走线性关键帧），只动 translate / scale / opacity，滑动不掉帧","系统开启「减少动态效果」时自动关闭全部位移与拉伸，不影响作答"]};                // 公告内容单一来源 app/notice.json（构建注入）
 function needUpdateNotice(){
   try{ return localStorage.getItem(VER_KEY) !== VER; }catch(e){ return true; }
 }
@@ -4273,20 +4865,20 @@ function meHTML(){
   html += '<div class="card"><div class="sec">学习设置</div>'
         + '<div class="set-row"><div><b>极速模式</b>'
         + '<small>点选项立即判分，不用再点「提交作答」；适合快速过题</small></div>'
-        + '<label class="switch"><input type="checkbox" id="fastSwitch"' + (st.settings && st.settings.instant ? ' checked' : '') + '><i></i></label></div>'
+        + '<label class="switch"><input type="checkbox" id="fastSwitch"' + (st.settings && st.settings.instant ? ' checked' : '') + '><i><b></b></i></label></div>'
         + '<div class="set-row set-sub"><div><b>答对自动下一题</b>'
         + '<small>仅极速模式生效：答对后短暂停留自动进入下一题；答错与「不会」仍停在本题看解析</small></div>'
-        + '<label class="switch"><input type="checkbox" id="autoNextSwitch"' + (st.settings && st.settings.autoNext ? ' checked' : '') + '><i></i></label></div>'
+        + '<label class="switch"><input type="checkbox" id="autoNextSwitch"' + (st.settings && st.settings.autoNext ? ' checked' : '') + '><i><b></b></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>背题模式</b>'
         + '<small>直接标出正确答案并按题号顺序翻题看解析，不计入已练题数与正确率；练习页操作区也有「背题模式」按钮可随时进出</small></div>'
-        + '<label class="switch"><input type="checkbox" id="memoSwitch"' + (st.settings && st.settings.memo ? ' checked' : '') + '><i></i></label></div>'
+        + '<label class="switch"><input type="checkbox" id="memoSwitch"' + (st.settings && st.settings.memo ? ' checked' : '') + '><i><b></b></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>错题间隔复习</b>'
         + '<small>开启后，错题会按 1 / 2 / 4 / 7 / 15 天自动回到练习队列</small></div>'
-        + '<label class="switch"><input type="checkbox" id="srsSwitch"' + (st.settings && st.settings.srs ? ' checked' : '') + '><i></i></label></div>'
+        + '<label class="switch"><input type="checkbox" id="srsSwitch"' + (st.settings && st.settings.srs ? ' checked' : '') + '><i><b></b></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>手柄控制<span class="alpha">内测 Alpha</span></b>'
         + '<small>连接蓝牙或 USB 手柄后用按键答题：十字键上下选选项 · A 提交／下一题 · B 不会 · X 报错 · Y 极速模式 · LB/RB 切换板块。'
         + '需要浏览器支持 Gamepad，蓝牙手柄先在系统里配对。</small></div>'
-        + '<label class="switch"><input type="checkbox" id="padSwitch"' + (gamepadEnabled() ? ' checked' : '') + '><i></i></label></div></div>';
+        + '<label class="switch"><input type="checkbox" id="padSwitch"' + (gamepadEnabled() ? ' checked' : '') + '><i><b></b></i></label></div></div>';
   var themeNow = (st.settings && st.settings.theme) || "light";
   var fsNow = Number(st.settings && st.settings.fontScale);
   if(!(fsNow >= 0 && fsNow <= 2)) fsNow = 1;
@@ -4409,6 +5001,18 @@ function bindMe(){
       stopPad();
       toast("手柄控制已关闭");
     }
+  });
+  // 玻璃开关（v3.8.0）：位移走 transition（弹簧），拉伸走 class 触发的 keyframes（线性）；
+  // 关的时候切 off-dir 换 transform-origin，旋钮才会朝前进方向拉长而不是原地变胖。
+  document.querySelectorAll(".switch input").forEach(function(inp){
+    inp.addEventListener("change", function(){
+      var lb = inp.closest ? inp.closest(".switch") : null;
+      if(!lb) return;
+      lb.classList.toggle("off-dir", !inp.checked);
+      lb.classList.remove("stretching");
+      void lb.offsetWidth;
+      lb.classList.add("stretching");
+    });
   });
   var fs = gel("fastSwitch");
   if(fs) fs.addEventListener("change", function(){

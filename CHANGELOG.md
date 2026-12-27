@@ -4,6 +4,83 @@
 
 ---
 
+## v3.8.0 — 2026-12-26
+
+选项高亮换成「液体玻璃选中胶囊」，设置开关换成玻璃旋钮：位移与拉伸分两条线走，滑动带弹簧回弹与光带扫过。
+
+### 新增
+
+- `app/template.html` 新增 `v3.8.0 · 液体玻璃选中胶囊 / 玻璃开关` 覆盖层：`--gl-dur`（620ms）、`--gl-spring`（`linear()` 弹簧，`@supports` 判定，老浏览器回退 `cubic-bezier(.34,1.56,.64,1)`）。
+- 胶囊分两层：`.gl-cap` 只负责位置（`transform: translate3d` + `transition`），`.gl-liq` 只负责形变（`@keyframes glStretchY`，线性）；两者分开，拉伸峰值落在途中而不是快到终点时。
+- 方向决定支点：向下滑用 `transform-origin: center top`，向上滑（`.gl-cap.up`）换成 `center bottom`，拉伸始终朝前进方向。
+- 玻璃细节：`.gl-ref` 折射高光、`.gl-shine` 一道光带扫过，都只动 `opacity` / `translate`，且只在当前高亮层上做 `backdrop-filter`。
+- 答对后胶囊转为绿色染色玻璃（`.gl-cap.correct`），对勾改为 SVG + `stroke-dashoffset` 描边动画（`glDraw`）一笔画出。
+- 开关：轨道 `i:before` 用 `scaleX` 弹簧填充靛蓝，旋钮 `i > b` 用 `translate3d` 弹簧滑动，拉伸交给 `glStretchX`；开向左侧支点、关（`.switch.off-dir`）换右侧支点。
+- `app/src/07-render.js` 新增 `syncCapsule()` 与全局 `#glCap` 标记，`render()` 末尾在 `bindQuestion()` 后同步位置：`render()` 会重建 `#view`，新节点没有上一帧，所以先把胶囊放回上次几何位置并强制落一帧，再改到新位置，位移才真的“滑过去”。
+- `app/src/11-features.js` 五处 `.switch` 轨道内加 `<b>`，并统一监听 `change` 重放拉伸、切换 `off-dir` 方向。
+- `prefers-reduced-motion: reduce` 下位移与拉伸全部关闭，对勾直接显示，作答不受影响。
+
+### 保持不变
+
+- 所有 class 名（`.opt` / `.sel` / `.ok` / `.no` / `.dim` / `.switch`）与 DOM 结构主干；`?selftest=1` 断言、题库、统计、接口、`site/` 与 `docs/` 的生成方式均未改动。
+
+### 修复（构建，2026-12-26 追加）
+
+- 云端镜像构建报 `BUILD_COMMAND_FAILED`：根因是 `mise.toml` 声明了 `[tools] python = "3.13"`，Mise 的 `core:python` 后端要先 `git clone https://github.com/pyenv/pyenv.git` 解析版本，构建机到 GitHub 的链路超时（`Failed to install core:python@3.13 … operation timed out`），`mise install` 以 1 退出，整次打包失败。
+- `mise.toml` 不再声明 `[tools] python`，三个 task 统一调用平台基础镜像自带的 `python3`（≥3.12，本项目纯标准库）；`tasks.dev` / `tasks.start` 改用 `depends = ["build"]` 声明构建前置，不再把 `python app/build.py` 塞进 `run`。
+- 验证：`mise install` 输出「all tools are installed」（不再访问 GitHub）、`mise run build` 正常产出、`mise run dev` 在 3015 返回 200 且无 `X-Frame-Options`、`PORT=3101 mise run start` 的 `/api/health` 返回 200（`store` 为 supabase）。
+
+## v3.7.2 — 2026-12-26
+
+修复登录态过期时同步请求 401 被当成网络故障处理的问题。
+
+### 修正
+
+- `app/src/10-cloud.js` 新增 `handleSessionExpired(e)`：`/api/state` 返回 401（服务端「请先登录」）时，清掉 `currentUser`、停掉重试与休息计时器、回到登录页并提示「登录状态已过期，请重新登录」，不再显示会误导人的「同步失败，请检查网络后重试」。
+- 三个同步入口（`syncOnLogin()`、`pushNow()`、`pullRemote()`）的 catch 都先过这道判断，401 直接短路，不再 `scheduleRetry()` 反复重试已失效的会话。
+- 真正的网络异常（`e.network` 或非 401）仍走原有「同步失败」+ 重试逻辑，两种情况从此可以区分。
+
+### 保持不变
+
+- `/api/state` 未登录返回 401 是服务端既有且正确的鉴权行为，本次只改前端对它的响应方式；接口、存储与统计口径未动。
+
+## v3.7.1 — 2026-12-26
+
+动效从「淡入上浮」改为「横向滑动」：换题与换页签沿操作方向推入，弹层自底部滑出。
+
+### 改进
+
+- `app/src/07-render.js` 新增 `slideView()` / `slideAfter()`：`render()` 记录上一次的页签与题号，只在「页签变化」或「题号变化」时给 `#view` 加 `.slide-next` / `.slide-prev`，判分、开关设置等原地刷新不会重放动画。
+- `app/src/02-state.js` 记录方向：`serveNext()` 与 `goForward()` 置 `navDir = 1`（从右滑入），`goBack()` 置 `navDir = -1`（从左侧滑回），`memoGo(step)` 按翻页方向决定。
+- `app/template.html` 用 `slideNext` / `slidePrev` 关键帧（30px 位移，移动端 18px），弹窗 `.modal-card` 改为 `sheetUp` 自底部滑入，`#toast` 提示条上滑出现并带 22px 位移过渡。
+- `app/admin_template.html` 的 `.dlg` 弹窗同步为底部滑入，`.atoast` 补上滑动过渡。
+- `prefers-reduced-motion: reduce` 下所有滑动动画关闭，只保留直接显示。
+
+### 保持不变
+
+- 所有 class 名、DOM 结构与 `?selftest=1` 自检断言；题库、统计口径、AI 解析与后台接口均未改动。
+
+## v3.7.0 — 2026-12-26
+
+界面整体换成液态玻璃（Liquid Glass）：冷调极光底色 + 半透明磨砂面板 + 白色高光描边 + 冷调投影。功能、class 名与 DOM 结构一律不动。
+
+### 新增
+
+- `app/template.html` 与 `app/admin_template.html` 的 token 层重构：新增 `--glass` / `--glass-strong` / `--glass-line` / `--glass-hi` / `--blur`，面板底色、描边、高光、模糊强度全部走变量；圆角统一为 `--r-lg:24px` / `--r-md:18px` / `--r-sm:13px`。
+- 背景改为四团彩色光斑（珊瑚 / 冰蓝 / 薄荷 / 丁香）缓慢流动的极光场，`body:before` 用 `blur(46px)` 软化，玻璃面板透过它产生折射与景深。
+- 玻璃表面统一配方：`.card` / `.stat` / `.witem` / `.bank` / `.tabs` / `.auth-card` / `.modal-card` 走 `backdrop-filter`，顶部加一条由透明到白色的高光细线模拟边缘反光。
+- 悬浮动效克制收紧：卡片与选项悬停上浮 1–3px 并提亮，`prefers-reduced-motion: reduce` 下关闭动画与位移，移动端降低模糊半径与光斑强度。
+
+### 修正
+
+- 深色模式从暖褐改为深空蓝（`#0a0f1d`），玻璃为 `rgba(28,38,62,.52)`，描边降到 14% 白，避免深色下「灰糊一片」。
+- 后台看板同步换皮：KPI、卡片、表格表头、分库块、账号管理块、审计标签、弹窗与轻提示全部玻璃化，与学生端共用一套 token。
+- `meta[theme-color]` 两端同步为新底色（学生端 `#e9eef9`、后台 `#eef2fb`），移动端浏览器调色板不再残留朱砂色。
+
+### 保持不变
+
+- 所有 class 名、DOM 结构与 `?selftest=1` 的 24 项自检断言；题库、进度、统计口径、AI 解析与后台接口均未改动。
+
 ## v3.6.2 — 2026-12-22
 
 给「中医外科学」题库里混入的外学科题目加提示标签，不删题、不改答案与进度。

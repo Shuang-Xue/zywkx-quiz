@@ -1,15 +1,21 @@
 # Meoo 全栈应用（server 模式）部署协议：纯 Python 标准库，无第三方依赖
-[tools]
-python = "3.13"
+#
+# 这里刻意不声明 [tools] python：Mise 的 core:python 后端要先
+# `git clone https://github.com/pyenv/pyenv.git` 解析版本，云端镜像构建
+# 到 GitHub 的链路偶发超时（见 build log: "Failed to install core:python@3.13
+# ... operation timed out"），会让整次构建以 BUILD_COMMAND_FAILED 失败。
+# 平台基础镜像自带 python3（>=3.12），本项目只用标准库，直接用系统 python3。
 
 [tasks.build]
-run = "python app/build.py"
+run = "python3 app/build.py"
 
 [tasks.dev]
-run = "python app/build.py && python server.py --host 0.0.0.0 --port 3015 --db data/dev.db --site site"
+depends = ["build"]
+run = "python3 server.py --host 0.0.0.0 --port 3015 --db data/dev.db --site site"
 
 [tasks.start]
-run = "python app/build.py && python server.py --host 0.0.0.0 --port ${PORT:-9000} --site site"
+depends = ["build"]
+run = "python3 server.py --host 0.0.0.0 --port ${PORT:-9000} --site site"
 
 [meoo.deploy]
 mode = "server"

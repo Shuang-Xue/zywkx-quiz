@@ -462,6 +462,11 @@ if "/*__QIDX__*/" in adm or "/*__BANKS__*/" in adm:
     raise SystemExit("admin.html 仍含未替换占位")
 open(os.path.join(site_dir, "admin.html"), "w", encoding="utf-8").write(adm)
 
+# 动效演示页（纯静态，固定机位录屏用；不进 docs/ 的 GitHub Pages 演示站）
+_md_src = os.path.join(ROOT, "motion_demo.html")
+if os.path.exists(_md_src):
+    shutil.copyfile(_md_src, os.path.join(site_dir, "motion-demo.html"))
+
 out = os.path.join(BASE, "中医外科学-抽题练习.html")
 open(out, "w", encoding="utf-8").write(launcher)
 

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Mise Project"
+  short_description: "Create, maintain, and run a mise-managed project"
+  default_prompt: "Work in this project using mise.toml as the runtime contract."

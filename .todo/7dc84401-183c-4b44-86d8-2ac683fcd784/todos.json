@@ -1,0 +1,41 @@
+[
+  {
+    "id": "1",
+    "status": "completed",
+    "content": "学生端 template.html：玻璃化 token（极光底色/半透明面板/高光描边）+ 组件覆盖层",
+    "priority": "high",
+    "skills": [
+      "glassmorphism-ui"
+    ]
+  },
+  {
+    "id": "2",
+    "status": "completed",
+    "content": "管理后台 admin_template.html 同步液态玻璃风格",
+    "priority": "high",
+    "skills": [
+      "glassmorphism-ui"
+    ]
+  },
+  {
+    "id": "3",
+    "status": "completed",
+    "content": "升版本 v3.7.0（VERSION/notice/CHANGELOG）并对齐 theme-color",
+    "priority": "medium",
+    "skills": []
+  },
+  {
+    "id": "4",
+    "status": "completed",
+    "content": "build + smoke + 离线版 + dev 预览截图验收（浅色/深色/移动）",
+    "priority": "high",
+    "skills": []
+  },
+  {
+    "id": "5",
+    "status": "completed",
+    "content": "判定 /api/state 401：区分「未登录（正常）」与「登录过期被误报网络失败」，并做最小修复（v3.7.2）",
+    "priority": "high",
+    "skills": []
+  }
+]

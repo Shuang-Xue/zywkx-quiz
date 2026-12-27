@@ -1,5 +1,55 @@
 /* ---------- render ---------- */
+/* ---------- 视图切换：横向滑动 ---------- */
+var lastTab = null, lastQ = null, navDir = 1;
+function slideView(el, dir){
+  if(!el) return;
+  el.classList.remove("slide-next", "slide-prev");
+  void el.offsetWidth;              // 强制重排，让同一元素上的动画能重放
+  el.classList.add(dir < 0 ? "slide-prev" : "slide-next");
+}
+/* 只在「换页签」或「换题」时滑动；判分、改设置等原地刷新不重放 */
+function slideAfter(prevTab, prevQ){
+  var view = document.getElementById("view");
+  if(!view) return;
+  if(st.tab !== prevTab) slideView(view, 1);
+  else if(st.cur !== prevQ) slideView(view, navDir);
+}
+/* ---------- 液体玻璃选中胶囊（v3.8.0） ----------
+   位置：交给 .gl-cap 的 transition（弹簧曲线）；
+   拉伸：交给 .gl-liq 的 @keyframes（线性）。两者分开，拉伸峰值才会落在途中。
+   几何全部用 translate/height，不用 top/left。 */
+var capPicked = null, capQ = null, capY = 0, capH = 0;
+function syncCapsule(){
+  var cap = document.getElementById("glCap");
+  if(!cap) return;
+  var wrap = cap.parentNode;
+  var opts = wrap ? wrap.querySelectorAll(".opt") : [];
+  var idx = (st.picked != null) ? st.picked : -1;
+  if(idx < 0 || !opts[idx] || !wrap){ cap.hidden = true; capPicked = null; return; }
+  var row = opts[idx];
+  var y = row.offsetTop, h = row.offsetHeight;
+  var prev = capPicked, sameQ = (capQ === st.cur);
+  cap.hidden = false;
+  // render() 会重建 #view，新节点没有上一帧的 transform：
+  // 先把它放回上次的几何位置并强制落一帧，再改到新位置，位移才有「滑过去」而不是从顶部跳。
+  if(prev !== null && sameQ && prev !== idx){
+    cap.style.setProperty("--gy", capY + "px");
+    cap.style.setProperty("--gh", capH + "px");
+    void cap.offsetWidth;
+  }
+  cap.style.setProperty("--gy", y + "px");
+  cap.style.setProperty("--gh", h + "px");
+  capPicked = idx; capQ = st.cur; capY = y; capH = h;
+  if(prev === null || !sameQ) return;   // 首帧 / 换题：直接落位，不播拉伸
+  if(prev === idx) return;              // 原地刷新（判分、收藏）：不重放
+  cap.classList.toggle("up", idx < prev);
+  cap.classList.remove("go");
+  void cap.offsetWidth;                 // 强制重排，让动画能重放
+  cap.classList.add("go");
+}
 function render(){
+  var _pt = lastTab, _pq = lastQ;
+  lastTab = st.tab; lastQ = st.cur;
   applyAppearance();
   var _tt = document.getElementById("totalTxt");
   if(_tt) _tt.textContent = (st.tab === "banks") ? ((BANK_MAP[st.activeBank] || {}).count || 0) : TOTAL;
@@ -20,16 +70,18 @@ function render(){
   var view = document.getElementById("view");
   var statsEl = document.getElementById("stats");
   if(statsEl) statsEl.style.display = (st.tab === "banks") ? "none" : "";
-  if(st.tab === "banks"){ view.innerHTML = banksHTML(); bindBanks(); return; }
-  if(st.tab === "exam"){ view.innerHTML = examHTML(); bindExam(); return; }
-  if(st.tab === "marks"){ view.innerHTML = marksHTML(); bindMarks(); return; }
-  if(st.tab === "me"){ view.innerHTML = meHTML(); bindMe(); return; }
-  if(st.tab === "wrong"){ view.innerHTML = wrongHTML(); bindWrong(); return; }
-  if(st.tab === "practice" && st.settings && st.settings.memo){ view.innerHTML = memoHTML(); bindMemo(); return; }
+  if(st.tab === "banks"){ view.innerHTML = banksHTML(); bindBanks(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "exam"){ view.innerHTML = examHTML(); bindExam(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "marks"){ view.innerHTML = marksHTML(); bindMarks(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "me"){ view.innerHTML = meHTML(); bindMe(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "wrong"){ view.innerHTML = wrongHTML(); bindWrong(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "practice" && st.settings && st.settings.memo){ view.innerHTML = memoHTML(); bindMemo(); slideAfter(_pt, _pq); return; }
   if(st.cur == null && !st.review && st.queue.length){ serveNext(); return; }
-  if(st.cur == null){ view.innerHTML = endHTML(); bindEnd(); return; }
+  if(st.cur == null){ view.innerHTML = endHTML(); bindEnd(); slideAfter(_pt, _pq); return; }
   view.innerHTML = questionHTML();
+  slideAfter(_pt, _pq);
   bindQuestion();
+  syncCapsule();
   if(padRAF) padHighlight();
 }
 function renderStats(){
@@ -100,12 +152,20 @@ function questionHTML(){
   }
 
   var opts = "";
+  // 液体玻璃选中胶囊（v3.8.0）：位移走 transition（弹簧），拉伸走 @keyframes（线性）
+  var _pickTo = (st.picked != null) ? st.picked : -1;
+  var _capOn = (_pickTo >= 0);
+  var _capCorrect = st.revealed && st.picked === q.answer;
+  var _capBad = st.revealed && st.picked != null && st.picked !== q.answer;
+  opts += '<div class="gl-cap' + (_capCorrect ? ' correct' : (_capBad ? ' bad' : '')) + '" id="glCap"' + (_capOn ? '' : ' hidden') + '>'
+        +   '<div class="gl-liq"><i class="gl-ref"></i><i class="gl-shine"></i></div>'
+        + '</div>';
   for(var i=0;i<q.options.length;i++){
     var cls = "opt";
     var mark = "";
     if(st.revealed){
       cls += " locked";
-      if(i === q.answer){ cls += " ok"; mark = '<span class="mark">✓</span>'; }
+      if(i === q.answer){ cls += " ok"; mark = '<span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.6l4.2 4.2L19 7"/></svg></span>'; }
       else if(st.picked === i){ cls += " no"; mark = '<span class="mark">✕</span>'; }
       else { cls += " dim"; }
     }else if(st.picked === i){
@@ -155,7 +215,7 @@ function questionHTML(){
        +   (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，无法准确作答（已从随机抽题中排除）。若通过检索/收藏进入，建议跳过或对照教材原图。</div>' : '')
        +   offTag(q)
        +   '<div class="stem">' + esc(stem) + '</div>'
-       +   '<div class="opts">' + opts + '</div>'
+       +   '<div class="opts liquid">' + opts + '</div>'
        +   '<div class="actions">' + actions + '</div>'
        +   (st.revealed ? feedbackHTML(q) : "")
        + '</div>';

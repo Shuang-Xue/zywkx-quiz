@@ -615,20 +615,20 @@ function meHTML(){
   html += '<div class="card"><div class="sec">学习设置</div>'
         + '<div class="set-row"><div><b>极速模式</b>'
         + '<small>点选项立即判分，不用再点「提交作答」；适合快速过题</small></div>'
-        + '<label class="switch"><input type="checkbox" id="fastSwitch"' + (st.settings && st.settings.instant ? ' checked' : '') + '><i></i></label></div>'
+        + '<label class="switch"><input type="checkbox" id="fastSwitch"' + (st.settings && st.settings.instant ? ' checked' : '') + '><i><b></b></i></label></div>'
         + '<div class="set-row set-sub"><div><b>答对自动下一题</b>'
         + '<small>仅极速模式生效：答对后短暂停留自动进入下一题；答错与「不会」仍停在本题看解析</small></div>'
-        + '<label class="switch"><input type="checkbox" id="autoNextSwitch"' + (st.settings && st.settings.autoNext ? ' checked' : '') + '><i></i></label></div>'
+        + '<label class="switch"><input type="checkbox" id="autoNextSwitch"' + (st.settings && st.settings.autoNext ? ' checked' : '') + '><i><b></b></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>背题模式</b>'
         + '<small>直接标出正确答案并按题号顺序翻题看解析，不计入已练题数与正确率；练习页操作区也有「背题模式」按钮可随时进出</small></div>'
-        + '<label class="switch"><input type="checkbox" id="memoSwitch"' + (st.settings && st.settings.memo ? ' checked' : '') + '><i></i></label></div>'
+        + '<label class="switch"><input type="checkbox" id="memoSwitch"' + (st.settings && st.settings.memo ? ' checked' : '') + '><i><b></b></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>错题间隔复习</b>'
         + '<small>开启后，错题会按 1 / 2 / 4 / 7 / 15 天自动回到练习队列</small></div>'
-        + '<label class="switch"><input type="checkbox" id="srsSwitch"' + (st.settings && st.settings.srs ? ' checked' : '') + '><i></i></label></div>'
+        + '<label class="switch"><input type="checkbox" id="srsSwitch"' + (st.settings && st.settings.srs ? ' checked' : '') + '><i><b></b></i></label></div>'
         + '<div class="set-row" style="margin-top:14px;padding-top:14px;border-top:1px solid var(--line-soft)"><div><b>手柄控制<span class="alpha">内测 Alpha</span></b>'
         + '<small>连接蓝牙或 USB 手柄后用按键答题：十字键上下选选项 · A 提交／下一题 · B 不会 · X 报错 · Y 极速模式 · LB/RB 切换板块。'
         + '需要浏览器支持 Gamepad，蓝牙手柄先在系统里配对。</small></div>'
-        + '<label class="switch"><input type="checkbox" id="padSwitch"' + (gamepadEnabled() ? ' checked' : '') + '><i></i></label></div></div>';
+        + '<label class="switch"><input type="checkbox" id="padSwitch"' + (gamepadEnabled() ? ' checked' : '') + '><i><b></b></i></label></div></div>';
   var themeNow = (st.settings && st.settings.theme) || "light";
   var fsNow = Number(st.settings && st.settings.fontScale);
   if(!(fsNow >= 0 && fsNow <= 2)) fsNow = 1;
@@ -751,6 +751,18 @@ function bindMe(){
       stopPad();
       toast("手柄控制已关闭");
     }
+  });
+  // 玻璃开关（v3.8.0）：位移走 transition（弹簧），拉伸走 class 触发的 keyframes（线性）；
+  // 关的时候切 off-dir 换 transform-origin，旋钮才会朝前进方向拉长而不是原地变胖。
+  document.querySelectorAll(".switch input").forEach(function(inp){
+    inp.addEventListener("change", function(){
+      var lb = inp.closest ? inp.closest(".switch") : null;
+      if(!lb) return;
+      lb.classList.toggle("off-dir", !inp.checked);
+      lb.classList.remove("stretching");
+      void lb.offsetWidth;
+      lb.classList.add("stretching");
+    });
   });
   var fs = gel("fastSwitch");
   if(fs) fs.addEventListener("change", function(){
