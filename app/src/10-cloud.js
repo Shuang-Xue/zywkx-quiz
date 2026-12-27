@@ -286,7 +286,8 @@ async function pushNow(silent, force){
       if(e.status === 409 && e.data && e.data.state){
         var remote = e.data.state;
         if(silent && !force){
-          setSync("error", "云端有更新");
+          // 静默推送遇到 409 只是「云端有更新」，不是网络失败：标 conflict，别把状态写成「同步失败」
+          setSync("conflict", "云端有更新");
           return;
         }
         if(!force){
@@ -489,6 +490,7 @@ async function doLogout(){
   try{ await apiReq("POST", "/api/user/logout", {}); }catch(e){}
   currentUser = null;
   clearInterval(restTimer);
+  if(typeof AI_DEFAULT === "object" && AI_DEFAULT){ AI_DEFAULT.available = false; AI_SERVER_QUOTA = null; }
   showAuth();
   setAuthErr("");
   toast("已退出登录");
@@ -572,6 +574,12 @@ async function enterApp(session){
   currentUser = user;
   renderUser();
   await syncOnLogin();
+  if(typeof refreshAiStatus === "function"){
+    refreshAiStatus().then(function(){
+      try{ console.log("[ai] 公共通道可用=" + (AI_DEFAULT && AI_DEFAULT.available)); }catch(e){}
+      if(st.tab === "practice" || st.tab === "me") render();
+    });
+  }
   hideAuth();
   render();
   startRestTimer();

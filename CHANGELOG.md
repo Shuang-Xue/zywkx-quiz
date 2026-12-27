@@ -4,6 +4,34 @@
 
 ---
 
+## v3.8.1 — 2026-12-27
+
+把公开暴露的公共 AI 密钥收回服务端，并修掉「重新开始一轮」误清全库进度的问题。
+
+### 安全
+
+- `app/src/04-ai.js` 删除 `AI_DEFAULT` 里用 base64 内嵌的公共通道端点 / Key / 模型（旧版本任何访客都能从页面源码里解出来）。现在 `AI_DEFAULT = { proxy: true, available: false }`，公共通道走 `/api/ai/status`（探测可用性 + 当日额度）与 `/api/ai/explain`（SSE 代理上游）。
+- `server.py` 新增 `ai_proxy_config()`，端点 / 密钥 / 模型 / 每日限额只从环境变量读：`ZYWKX_AI_ENDPOINT`、`ZYWKX_AI_KEY`、`ZYWKX_AI_MODEL`、`ZYWKX_AI_DAILY_LIMIT`（默认 10）。任一缺失即视为通道未开启，前端显示「未配置」，不报错。
+- 额度改为服务端按账号计数（`_AI_USAGE` + `_AI_MUTEX`，按 `(日期, 账号)` 记账，跨日清理）；上游返回空内容或连接失败时退还次数，客户端收到 429 才弹「额度用完」。
+- 旧版前端内嵌的 Key 已经进过公开仓库，**必须在服务商后台吊销并轮换**——这一步只能在密钥平台完成。
+
+### 修复
+
+- `app/src/06-appearance.js` 的 `restart()` 原本 `st = freshState()` 再拼回错题本与累计，等于把收藏、背题标记、打卡日历、模考历史连同题库进度一起清空。改为 `newRound(true)`。
+- `app/src/02-state.js` 的 `newRound(keepMistakes)` 重写：只重置当前题库这一轮的队列与作答统计，保留 `marks / memoDone / daily / totals / examHistory`，`keepMistakes` 为真时保留错题本。
+- `app/src/10-cloud.js` 静默推送遇到 409 时由 `setSync("error", "云端有更新")` 改为 `setSync("conflict", ...)`，不再把版本冲突显示成「同步失败」。
+- `app/src/10-cloud.js` 登录后调用 `refreshAiStatus()`，退出登录时清空 `AI_DEFAULT.available` 与 `AI_SERVER_QUOTA`。
+- `app/src/11-features.js` 「我的 → AI 增强解析」优先显示服务端返回的真实额度；通道未开启时提示可自填 API。
+- `app/src/12-exam.js` 自检断言去掉对 `AI_DEFAULT.key` 的假设，改为断言前端不再内嵌任何凭据；密钥泄漏检查的字符串改为拼接后再查（`["c2","st"].join("")`），避免断言把自身字面量匹配成泄漏（旧写法在打包产物里必然误报）。
+
+### 验证
+
+- `python3 app/build.py`：三题库 1325 / 2341 / 1366，版本 3.8.1。
+- `python3 app/smoke.py`：`SELFTEST-PASS 84/84`。
+- `GET /api/health` 正常；`GET /api/ai/status` 未登录返回「请先登录」，配置环境变量后按账号返回 `{enabled, dailyLimit, used, left}`。
+
+---
+
 ## v3.8.0 — 2026-12-26
 
 选项高亮换成「液体玻璃选中胶囊」，设置开关换成玻璃旋钮：位移与拉伸分两条线走，滑动带弹簧回弹与光带扫过。

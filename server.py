@@ -19,6 +19,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import threading
 import time
 import traceback
 import urllib.error
@@ -45,6 +46,9 @@ LOGIN_TRACK_MAX = 5000
 STATS_TTL = 30
 # 停用账号名单缓存时间（秒），避免每个请求都查一次标记表
 DISABLED_TTL = 10
+# 公共 AI 体验通道的按账号额度（进程内计数，重启清零；密钥只在这里读环境变量）
+_AI_MUTEX = threading.Lock()
+_AI_USAGE = {}   # {(day_key, username): count}
 
 
 class ApiError(Exception):
@@ -198,6 +202,49 @@ _STATS_CACHE = {"at": 0.0, "data": None}
 def invalidate_stats_cache():
     _STATS_CACHE["at"] = 0.0
     _STATS_CACHE["data"] = None
+
+
+def ai_proxy_config():
+    """公共 AI 体验通道配置：端点/密钥/模型只来自环境变量，绝不下发到前端。"""
+    endpoint = (os.environ.get("ZYWKX_AI_ENDPOINT") or "").strip().rstrip("/")
+    key = (os.environ.get("ZYWKX_AI_KEY") or "").strip()
+    model = (os.environ.get("ZYWKX_AI_MODEL") or "").strip()
+    try:
+        daily_limit = max(1, min(1000, int(os.environ.get("ZYWKX_AI_DAILY_LIMIT") or "10")))
+    except Exception:
+        daily_limit = 10
+    return {"endpoint": endpoint, "key": key, "model": model, "daily_limit": daily_limit,
+            "enabled": bool(endpoint and key and model)}
+
+
+def ai_usage_info(username, daily_limit):
+    day = datetime.now(TZ).date().isoformat()
+    with _AI_MUTEX:
+        # 清理非当日记录，防止内存无界增长
+        stale = [k for k in _AI_USAGE.keys() if k[0] != day]
+        for k in stale:
+            _AI_USAGE.pop(k, None)
+        used = int(_AI_USAGE.get((day, username)) or 0)
+    return {"day": day, "used": used, "dailyLimit": daily_limit, "left": max(0, daily_limit - used)}
+
+
+def ai_usage_consume(username, daily_limit):
+    day = datetime.now(TZ).date().isoformat()
+    with _AI_MUTEX:
+        key = (day, username)
+        used = int(_AI_USAGE.get(key) or 0)
+        if used >= daily_limit:
+            return False, used
+        _AI_USAGE[key] = used + 1
+        return True, used + 1
+
+
+def ai_usage_refund(username, day):
+    with _AI_MUTEX:
+        key = (day, username)
+        used = int(_AI_USAGE.get(key) or 0)
+        if used > 0:
+            _AI_USAGE[key] = used - 1
 
 
 def prepare_items(raw_items):
@@ -1033,6 +1080,72 @@ class AppHandler(SimpleHTTPRequestHandler):
         query = urllib.parse.parse_qs(urlparse(self.path).query)
         if method == "GET" and path == "/api/health":
             return {"ok": True, "time": now_iso(), "store": store.name}
+
+        # ---- AI 增强解析（服务端代理，隐藏密钥并按账号限额） ----
+        if method == "GET" and path == "/api/ai/status":
+            cfg = ai_proxy_config()
+            if not cfg["enabled"]:
+                return {"ok": True, "enabled": False, "dailyLimit": cfg["daily_limit"], "used": 0, "left": 0}
+            user = self.require_user()
+            info = ai_usage_info(user["username"], cfg["daily_limit"])
+            return {"ok": True, "enabled": True, "dailyLimit": info["dailyLimit"],
+                    "used": info["used"], "left": info["left"]}
+
+        if method == "POST" and path == "/api/ai/explain":
+            user = self.require_user()
+            cfg = ai_proxy_config()
+            if not cfg["enabled"]:
+                raise ApiError(503, "公共 AI 通道未配置，请在「我的」填写自己的 API")
+            body = self.read_json()
+            prompt = str(body.get("prompt") or "").strip()
+            if not prompt or len(prompt) > 4000:
+                raise ApiError(400, "请求内容不正确")
+            allowed, _used = ai_usage_consume(user["username"], cfg["daily_limit"])
+            if not allowed:
+                raise ApiError(429, "今日 AI 解析体验额度已用完")
+            day = datetime.now(TZ).date().isoformat()
+            payload = json.dumps({
+                "model": cfg["model"],
+                "stream": True,
+                "temperature": 0.3,
+                "messages": [
+                    {"role": "system", "content": "你是临床医学考试辅导老师，回答准确、简洁、只说中文。"},
+                    {"role": "user", "content": prompt},
+                ],
+            }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            req = urllib.request.Request(
+                cfg["endpoint"] + "/chat/completions",
+                data=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + cfg["key"],
+                    "Accept": "text/event-stream",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=60) as upstream:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.end_headers()
+                    got_data = False
+                    while True:
+                        chunk = upstream.read(1024)
+                        if not chunk:
+                            break
+                        got_data = True
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                    if not got_data:
+                        ai_usage_refund(user["username"], day)
+                return None
+            except (BrokenPipeError, ConnectionResetError):
+                return None
+            except Exception:
+                ai_usage_refund(user["username"], day)
+                raise ApiError(502, "AI 服务暂时不可用，请稍后重试")
 
         # ---- 用户认证 ----
         # 注意：Meoo 网关会拦截所有 /api/auth* 路径（返回 500），故用户认证接口放在 /api/user/* 下。

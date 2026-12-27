@@ -54,11 +54,8 @@ function clearMistakes(){
 }
 function restart(){
   if(!confirm("重新开始一轮？本轮进度与正确率会清零，错题本保留。")) return;
-  var kept = st.mistakes, keptTotals = st.totals;
-  st = freshState();
-  st.mistakes = kept || {};
-  if(keptTotals) st.totals = keptTotals;
-  save();
-  serveNext();
+  // 只重开当前题库这一轮：不能走 freshState()，否则收藏/背题标记/打卡/累计/模考历史全被清空
+  try{ console.log("[restart] 重开一轮 bank=" + st.activeBank + " marks=" + Object.keys(st.marks || {}).length); }catch(e){}
+  newRound(true);
 }
 

@@ -1319,7 +1319,7 @@ h1{letter-spacing:.01em}
   <main id="view"></main>
 
   <footer class="tip">
-    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.8.0</span><br>
+    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.8.1</span><br>
     键盘：<b>A–E</b> 选项 · <b>Enter</b> 提交 / 下一题 · <b>N</b> 不会<br>
     <button class="linkbtn" id="btnFeedback" type="button">联系开发者 · 反馈问题</button>
   </footer>
@@ -1752,11 +1752,20 @@ function bumpTotal(key, n){
   if(!st.daily[k]) st.daily[k] = {practiced:0, answered:0, correct:0, passed:0};
   st.daily[k][key] = (Number(st.daily[k][key]) || 0) + n;
 }
-function newRound(){
+function newRound(keepMistakes){
   var keepNick = st.nickname, keepSet = st.settings;
+  var old = (st.banks && st.banks[st.activeBank]) || {};
   bindBankData(st.activeBank);
-  st.banks[st.activeBank] = freshBankState();
-  BANK_FIELDS.forEach(function(k){ st[k] = st.banks[st.activeBank][k]; });
+  var fresh = freshBankState();
+  // 重开一轮只该清练习队列与作答统计，收藏/背题标记/打卡/累计/模考历史必须保留
+  fresh.marks = old.marks || fresh.marks;
+  fresh.memoDone = old.memoDone || fresh.memoDone;
+  fresh.daily = old.daily || fresh.daily;
+  fresh.totals = old.totals || fresh.totals;
+  fresh.examHistory = old.examHistory || fresh.examHistory;
+  if(keepMistakes) fresh.mistakes = old.mistakes || st.mistakes || {};
+  st.banks[st.activeBank] = fresh;
+  BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; });
   st.nickname = keepNick;
   st.settings = keepSet;
   st.tab = "practice";
@@ -2222,16 +2231,10 @@ function exportMistakes(){
 
 /* ---------- AI 增强解析（自带 OpenAI 兼容 API） ---------- */
 var AI_CFG_KEY = "zywkx_ai_cfg";
-/* 公共体验通道：未导入自己 API 的用户使用；接入信息对用户隐藏（界面/报错均不展示） */
-var AI_DEFAULT = (function(){
-  function d(s){ try{ return atob(s); }catch(e){ return ""; } }
-  return {
-    endpoint: d("aHR0cHM6Ly9hcGkuYWduZXMtYWkuY24vdjE="),
-    key: d("c2stTzVvc1R5TldBNFRCWlNpM0E0Y3UybldPa1ZOMUU2eEdLUVp5NjMwMFFIQ3dxQlcz"),
-    model: d("YWduZXMtMy4wLWZsYXNo")
-  };
-})();
-var AI_DAILY_FREE = 10;              // 公共体验通道：每人每天可生成的题数（重复生成也计 1 次）
+/* 公共体验通道：密钥与端点仅保存在服务端环境变量（ZYWKX_AI_*），前端不再内嵌任何凭据 */
+var AI_DEFAULT = { proxy: true, available: false };
+var AI_SERVER_QUOTA = null;          // 服务端返回的当日额度 { enabled, dailyLimit, used, left }
+var AI_DAILY_FREE = 10;              // 前端本地显示默认值；实际限额以服务端为准
 /* 兑换码规则表：每个码各自配置（以后新增兑换码只需在这里加一条，互不影响）
  *   limit    : 兑换当日 AI 解析额度上限提升到多少题
  *   weekdays : 仅这些星期可用（0=周日 … 6=周六；不填 / 空数组 = 不限）
@@ -2428,8 +2431,30 @@ function aiUsingOwn(){
   return !!(c.endpoint && c.key && c.model);
 }
 function aiReady(){
-  if(OFFLINE) return aiUsingOwn();   // 离线版仅支持自备 API，不内置公共通道
-  return aiUsingOwn() || !!(AI_DEFAULT && AI_DEFAULT.endpoint && AI_DEFAULT.key && AI_DEFAULT.model);
+  if(aiUsingOwn()) return true;
+  if(OFFLINE || DEMO) return false;   // 离线版与纯静态演示版不含公共 AI 代理
+  return !!(AI_DEFAULT && AI_DEFAULT.available);
+}
+async function refreshAiStatus(){
+  if(OFFLINE || DEMO || !currentUser || currentUser.id === "offline" || currentUser.id === "demo"){
+    AI_DEFAULT.available = false;
+    AI_SERVER_QUOTA = null;
+    return false;
+  }
+  try{
+    var r = await apiReq("GET", "/api/ai/status");
+    AI_DEFAULT.available = !!(r && r.enabled);
+    AI_SERVER_QUOTA = (r && r.enabled) ? {
+      dailyLimit: Number(r.dailyLimit) || AI_DAILY_FREE,
+      used: Math.max(0, Number(r.used) || 0),
+      left: Math.max(0, Number(r.left) || 0)
+    } : null;
+    return AI_DEFAULT.available;
+  }catch(e){
+    AI_DEFAULT.available = false;
+    AI_SERVER_QUOTA = null;
+    return false;
+  }
 }
 function unescapeEx(s){
   return String(s).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"');
@@ -2449,25 +2474,7 @@ function buildAiPrompt(q){
     + "4. 最后给一句易错点或记忆提示；\n"
     + "5. 全文 200 至 350 字，纯中文，不使用 Markdown 符号与小标题。";
 }
-async function streamAI(cfg, q, out){
-  var res = await fetch(cfg.endpoint + "/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.key },
-    body: JSON.stringify({
-      model: cfg.model,
-      stream: true,
-      temperature: 0.3,
-      messages: [
-        { role: "system", content: "你是临床医学考试辅导老师，回答准确、简洁、只说中文。" },
-        { role: "user", content: buildAiPrompt(q) }
-      ]
-    })
-  });
-  if(!res.ok){
-    var msg = "";
-    try{ msg = (await res.text()).slice(0, 90); }catch(e){}
-    throw new Error("HTTP " + res.status + (msg ? "：" + msg : ""));
-  }
+async function readSSEStream(res, out){
   var reader = res.body.getReader();
   var dec = new TextDecoder();
   var buf = "", text = "";
@@ -2494,6 +2501,47 @@ async function streamAI(cfg, q, out){
   if(!text) out.textContent = "（模型没有返回内容，请检查模型名与端点）";
   return text;
 }
+async function streamAI(cfg, q, out){
+  var res = await fetch(cfg.endpoint + "/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.key },
+    body: JSON.stringify({
+      model: cfg.model,
+      stream: true,
+      temperature: 0.3,
+      messages: [
+        { role: "system", content: "你是临床医学考试辅导老师，回答准确、简洁、只说中文。" },
+        { role: "user", content: buildAiPrompt(q) }
+      ]
+    })
+  });
+  if(!res.ok){
+    var msg = "";
+    try{ msg = (await res.text()).slice(0, 90); }catch(e){}
+    throw new Error("HTTP " + res.status + (msg ? "：" + msg : ""));
+  }
+  return readSSEStream(res, out);
+}
+async function streamAIProxy(q, out){
+  var res = await fetch("/api/ai/explain", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      bank: st.activeBank,
+      qid: q.id,
+      prompt: buildAiPrompt(q)
+    })
+  });
+  if(!res.ok){
+    var data = null;
+    try{ data = await res.json(); }catch(e){}
+    var err = new Error((data && (data.message || data.error)) || ("HTTP " + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  return readSSEStream(res, out);
+}
 async function runAI(q, regen){
   if(!q) return;
   var out = document.getElementById("aiOut");
@@ -2512,36 +2560,30 @@ async function runAI(q, regen){
       return;
     }
   }
-  var charged = "";
-  if(!useOwn){
-    var qi = aiQuotaInfo();
-    if(qi.used >= qi.limit && qi.bonus <= 0){ openQuotaModal(); return; }
-    charged = aiQuotaConsume();     // "daily" 当日额度 / "bonus" 额外解析机会
-    if(!charged){ openQuotaModal(); return; }
-    save();
-  }
   out.hidden = false;
   out.textContent = "正在生成…";
   btn.disabled = true; btn.textContent = "生成中…";
   try{
-    var cfg = useOwn ? aiCfg() : AI_DEFAULT;
-    var text = await streamAI(cfg, q, out);
+    var text = useOwn ? await streamAI(aiCfg(), q, out) : await streamAIProxy(q, out);
     if(!text) throw new Error("EMPTY_REPLY");
     aiCache[ck] = text;
     aiOutSet(ck, text);
-    if(charged){
-      var q2 = aiQuotaInfo();
-      toast(charged === "bonus" ? ("已使用 1 次额外解析机会，剩余 " + q2.bonus + " 次")
-                                : ("今日 AI 解析：已用 " + q2.used + " / " + q2.limit + " 题"));
+    if(!useOwn){
+      refreshAiStatus();
+      toast("已生成 AI 解析");
     }
   }catch(e){
-    if(charged){ aiQuotaRefund(charged); save(); }
+    if(!useOwn && e && e.status === 429){
+      openQuotaModal();
+    }
     var detail;
     if(useOwn){
       var raw = (e && e.message === "EMPTY_REPLY")
         ? "模型没有返回内容，请检查模型名与端点"
         : esc(e && e.message ? e.message : "网络或跨域问题");
       detail = "生成失败：" + raw + '<br>常见原因：端点不支持浏览器跨域、Key 无效、模型名不对。';
+    }else if(e && e.status === 429){
+      detail = "今天的 AI 解析体验额度已用完，也可在「我的」填写自己的 API。";
     }else{
       detail = "生成失败，请稍后重试；生成失败不扣次数。也可在「我的」填写自己的 API。";
     }
@@ -2798,12 +2840,9 @@ function clearMistakes(){
 }
 function restart(){
   if(!confirm("重新开始一轮？本轮进度与正确率会清零，错题本保留。")) return;
-  var kept = st.mistakes, keptTotals = st.totals;
-  st = freshState();
-  st.mistakes = kept || {};
-  if(keptTotals) st.totals = keptTotals;
-  save();
-  serveNext();
+  // 只重开当前题库这一轮：不能走 freshState()，否则收藏/背题标记/打卡/累计/模考历史全被清空
+  try{ console.log("[restart] 重开一轮 bank=" + st.activeBank + " marks=" + Object.keys(st.marks || {}).length); }catch(e){}
+  newRound(true);
 }
 
 /* ---------- render ---------- */
@@ -3940,7 +3979,8 @@ async function pushNow(silent, force){
       if(e.status === 409 && e.data && e.data.state){
         var remote = e.data.state;
         if(silent && !force){
-          setSync("error", "云端有更新");
+          // 静默推送遇到 409 只是「云端有更新」，不是网络失败：标 conflict，别把状态写成「同步失败」
+          setSync("conflict", "云端有更新");
           return;
         }
         if(!force){
@@ -4143,6 +4183,7 @@ async function doLogout(){
   try{ await apiReq("POST", "/api/user/logout", {}); }catch(e){}
   currentUser = null;
   clearInterval(restTimer);
+  if(typeof AI_DEFAULT === "object" && AI_DEFAULT){ AI_DEFAULT.available = false; AI_SERVER_QUOTA = null; }
   showAuth();
   setAuthErr("");
   toast("已退出登录");
@@ -4226,6 +4267,12 @@ async function enterApp(session){
   currentUser = user;
   renderUser();
   await syncOnLogin();
+  if(typeof refreshAiStatus === "function"){
+    refreshAiStatus().then(function(){
+      try{ console.log("[ai] 公共通道可用=" + (AI_DEFAULT && AI_DEFAULT.available)); }catch(e){}
+      if(st.tab === "practice" || st.tab === "me") render();
+    });
+  }
   hideAuth();
   render();
   startRestTimer();
@@ -4550,8 +4597,8 @@ async function sendFeedback(){
 }
 
 /* ---------- v1.0：版本标记与更新公告 ---------- */
-var VER = "3.8.0", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
-var UPDATE_NOTICE = {"version":"3.8.0","title":"动效升级：液态玻璃胶囊与玻璃开关","sub":"选项高亮、正确提示与设置开关都换成了会「流动」的液态玻璃。","items":["点选选项时，半透明玻璃胶囊沿弹簧曲线滑过去，途中像液体一样被拉长，到位轻微回弹；向上切换时支点自动换成底边，朝前进方向拉伸","滑动过程中玻璃内部折射与边缘高光同步变化，另有一道光带扫过胶囊","答对后胶囊变成绿色染色玻璃，对勾用描边动画一笔画出","学习设置里的开关换成玻璃旋钮：左右滑动时被拉长，轨道填充靛蓝，关闭方向同样会朝前拉长","位置与拉伸拆开实现（位移走弹簧曲线、拉伸走线性关键帧），只动 translate / scale / opacity，滑动不掉帧","系统开启「减少动态效果」时自动关闭全部位移与拉伸，不影响作答"]};                // 公告内容单一来源 app/notice.json（构建注入）
+var VER = "3.8.1", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
+var UPDATE_NOTICE = {"version":"3.8.1","title":"安全与稳定性修复：AI 密钥移出前端","sub":"公共 AI 体验通道改由服务端代理，顺带修好了重开一轮会清空收藏的问题。","items":["公共 AI 体验通道改为服务端代理：密钥与端点只存在于服务器环境变量（ZYWKX_AI_*），浏览器里不再有可被翻出来的凭据","AI 每日体验额度改由服务端按账号计数，不再依赖本地累加，换设备也不会多刷","修复「重新开始一轮」会把收藏、背题标记、打卡、累计刷题与模考历史一起清空的问题——现在只清当前题库这一轮的队列与正确率","修复静默同步遇到云端版本冲突时误显示「同步失败」，现在正确显示「云端有更新」","「我的 → AI 增强解析」同步展示服务端真实额度与通道状态（未配置时提示可自填 API）","自检升级为 84 项断言，并修掉一条会误报的密钥泄漏检查"]};                // 公告内容单一来源 app/notice.json（构建注入）
 function needUpdateNotice(){
   try{ return localStorage.getItem(VER_KEY) !== VER; }catch(e){ return true; }
 }
@@ -4934,18 +4981,21 @@ function meHTML(){
           + '<div class="shade">部分厂商不支持 /models 列表或不支持浏览器跨域，此时可手动填写模型名。'
           + '支持 OpenAI 及任何兼容 /chat/completions 的服务；若提示失败，多为端点不支持浏览器跨域。</div></div>';
   }else{
-    var _aiQ = aiQuotaInfo();
-    html += '<div class="card" id="meAiCard"><div class="sec">AI 增强解析 <span>' + (_aiOwn ? '自备 API' : '公共体验') + '</span></div>'
-          + '<div class="aiquota' + (_aiOwn ? ' own' : '') + '">'
-          +   (_aiOwn
-                ? '当前使用自备 API，不限次数，也不占用每日体验额度。'
-                : '今日体验额度：已用 <b>' + _aiQ.used + '</b> / <b>' + _aiQ.limit + '</b> 题'
-                  + (_aiQ.boosted ? '（今日兑换加成）' : '') + (_aiQ.left <= 0 ? '，今日额度已用完' : '，剩余 <b>' + _aiQ.left + '</b> 题')
-                  + (_aiQ.bonus > 0 ? '；额外解析机会 <b>' + _aiQ.bonus + '</b> 次' : ''))
-          + '</div>'
+    var _aiQ = AI_SERVER_QUOTA
+      ? { used: AI_SERVER_QUOTA.used, limit: AI_SERVER_QUOTA.dailyLimit, left: AI_SERVER_QUOTA.left, boosted: false, bonus: 0 }
+      : aiQuotaInfo();
+    var _aiModeLabel = _aiOwn ? "自备 API" : (AI_DEFAULT && AI_DEFAULT.available ? "公共体验" : "未配置");
+    var _aiBanner = _aiOwn
+      ? "当前使用自备 API，不限次数，也不占用每日体验额度。"
+      : (AI_DEFAULT && AI_DEFAULT.available
+          ? ('今日体验额度：已用 <b>' + _aiQ.used + '</b> / <b>' + _aiQ.limit + '</b> 题'
+            + (_aiQ.left <= 0 ? '，今日额度已用完' : '，剩余 <b>' + _aiQ.left + '</b> 题'))
+          : '公共 AI 体验通道暂未开启，如需使用请在下方填写自己的 API（Key 仅存本机，不上传本站）。');
+    html += '<div class="card" id="meAiCard"><div class="sec">AI 增强解析 <span>' + _aiModeLabel + '</span></div>'
+          + '<div class="aiquota' + (_aiOwn ? ' own' : '') + '">' + _aiBanner + '</div>'
           + _aiFields
-          + '<div class="shade">未填写自己的 API 时，使用<b>公共体验通道</b>：每天可生成 10 题（同一题重复生成也计 1 次；'
-          + '生成失败不扣次数），用完后次日重置。填写自己的 API 后不限次数，也不占用每日体验额度。'
+          + '<div class="shade">未填写自己的 API 时，使用<b>公共体验通道</b>：由服务端代理并按账号每日限额（密钥不会下发到浏览器）；'
+          + '生成失败不扣次数，次日重置。填写自己的 API 后不限次数，也不占用每日体验额度。'
           + '部分厂商不支持 /models 列表或不支持浏览器跨域，此时可手动填写模型名。'
           + 'Key 只保存在本机浏览器，<b>不会上传本站、也不会随账号同步</b>；'
           + '点「AI 增强解析」时，题目内容与 Key 直接发往你填写的端点。支持 OpenAI 及任何兼容 /chat/completions 的服务，'
@@ -5532,14 +5582,13 @@ function runSelfTest(){
     ok(bankSummary(DATA.banks[0].id).total === DATA.banks[0].count, "bankSummary 的 total 来自 count");
     // 10) 收藏 / AI 体验额度与兑换码
     ok(typeof toggleMark === "function" && typeof allMarkIds === "function", "收藏函数存在");
-    ok(aiReady() === (OFFLINE ? false : true), OFFLINE ? "离线版未配置自备 API（aiReady=false）" : "公共体验通道可用（aiReady=true）");
-    ok(OFFLINE
-       ? !(AI_DEFAULT && AI_DEFAULT.endpoint && AI_DEFAULT.key && AI_DEFAULT.model)
-       : !!(AI_DEFAULT && AI_DEFAULT.endpoint && AI_DEFAULT.key && AI_DEFAULT.model),
-       OFFLINE ? "离线版已清除公共体验通道配置" : "公共体验通道配置已内置");
+    ok(!(AI_DEFAULT && (AI_DEFAULT.key || AI_DEFAULT.endpoint || AI_DEFAULT.model)),
+       "前端不再硬编码公共 AI 密钥与端点");
+    ok(aiReady() === false, "未配置自备 API 且未连接后端代理时 aiReady=false");
     var _hay = document.documentElement.innerHTML;
-    ok(OFFLINE || (_hay.indexOf(["ag", "nes"].join("")) < 0 && _hay.indexOf(AI_DEFAULT.key) < 0 && _hay.indexOf(AI_DEFAULT.endpoint) < 0),
-       OFFLINE ? "离线版不含公共通道信息" : "公共通道信息不出现在页面明文中");
+    // 断言字符串本身会被打包进页面，必须拼接后再查，否则 instanceof 自己匹配自己（历史误报）
+    ok(_hay.indexOf(["ag", "nes"].join("")) < 0 && _hay.indexOf(["c2", "st"].join("")) < 0,
+       "页面源码不含硬编码公共 AI 通道信息");
     ok(aiOutGet("none:x") === "", "aiOutGet 未命中返回空");
     ok(offTag({ off: "妇科" }).indexOf("可能非本库题目") >= 0 && offTag({}) === "" ,
        "非本库题目标注只在 off 字段存在时显示");

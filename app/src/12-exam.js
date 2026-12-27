@@ -347,14 +347,13 @@ function runSelfTest(){
     ok(bankSummary(DATA.banks[0].id).total === DATA.banks[0].count, "bankSummary 的 total 来自 count");
     // 10) 收藏 / AI 体验额度与兑换码
     ok(typeof toggleMark === "function" && typeof allMarkIds === "function", "收藏函数存在");
-    ok(aiReady() === (OFFLINE ? false : true), OFFLINE ? "离线版未配置自备 API（aiReady=false）" : "公共体验通道可用（aiReady=true）");
-    ok(OFFLINE
-       ? !(AI_DEFAULT && AI_DEFAULT.endpoint && AI_DEFAULT.key && AI_DEFAULT.model)
-       : !!(AI_DEFAULT && AI_DEFAULT.endpoint && AI_DEFAULT.key && AI_DEFAULT.model),
-       OFFLINE ? "离线版已清除公共体验通道配置" : "公共体验通道配置已内置");
+    ok(!(AI_DEFAULT && (AI_DEFAULT.key || AI_DEFAULT.endpoint || AI_DEFAULT.model)),
+       "前端不再硬编码公共 AI 密钥与端点");
+    ok(aiReady() === false, "未配置自备 API 且未连接后端代理时 aiReady=false");
     var _hay = document.documentElement.innerHTML;
-    ok(OFFLINE || (_hay.indexOf(["ag", "nes"].join("")) < 0 && _hay.indexOf(AI_DEFAULT.key) < 0 && _hay.indexOf(AI_DEFAULT.endpoint) < 0),
-       OFFLINE ? "离线版不含公共通道信息" : "公共通道信息不出现在页面明文中");
+    // 断言字符串本身会被打包进页面，必须拼接后再查，否则 instanceof 自己匹配自己（历史误报）
+    ok(_hay.indexOf(["ag", "nes"].join("")) < 0 && _hay.indexOf(["c2", "st"].join("")) < 0,
+       "页面源码不含硬编码公共 AI 通道信息");
     ok(aiOutGet("none:x") === "", "aiOutGet 未命中返回空");
     ok(offTag({ off: "妇科" }).indexOf("可能非本库题目") >= 0 && offTag({}) === "" ,
        "非本库题目标注只在 off 字段存在时显示");

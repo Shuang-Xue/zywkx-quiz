@@ -129,11 +129,20 @@ function bumpTotal(key, n){
   if(!st.daily[k]) st.daily[k] = {practiced:0, answered:0, correct:0, passed:0};
   st.daily[k][key] = (Number(st.daily[k][key]) || 0) + n;
 }
-function newRound(){
+function newRound(keepMistakes){
   var keepNick = st.nickname, keepSet = st.settings;
+  var old = (st.banks && st.banks[st.activeBank]) || {};
   bindBankData(st.activeBank);
-  st.banks[st.activeBank] = freshBankState();
-  BANK_FIELDS.forEach(function(k){ st[k] = st.banks[st.activeBank][k]; });
+  var fresh = freshBankState();
+  // 重开一轮只该清练习队列与作答统计，收藏/背题标记/打卡/累计/模考历史必须保留
+  fresh.marks = old.marks || fresh.marks;
+  fresh.memoDone = old.memoDone || fresh.memoDone;
+  fresh.daily = old.daily || fresh.daily;
+  fresh.totals = old.totals || fresh.totals;
+  fresh.examHistory = old.examHistory || fresh.examHistory;
+  if(keepMistakes) fresh.mistakes = old.mistakes || st.mistakes || {};
+  st.banks[st.activeBank] = fresh;
+  BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; });
   st.nickname = keepNick;
   st.settings = keepSet;
   st.tab = "practice";
