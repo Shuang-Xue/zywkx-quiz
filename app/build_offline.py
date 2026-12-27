@@ -60,16 +60,17 @@ src_files = sorted(
 )
 app_js = "".join(open(f, encoding="utf-8").read() for f in src_files)
 
-# 不把公共 AI 通道凭据带进离线文件
+# 公共 AI 通道已迁至服务端代理，前端默认不含密钥；此处仍做保险校验
 app_js, _n_ai = re.subn(
-    r"var AI_DEFAULT = \(function\(\)\{.*?\}\)\(\);",
-    'var AI_DEFAULT = { endpoint: "", key: "", model: "" };',
+    r"var AI_DEFAULT = \{[^}]*\};",
+    "var AI_DEFAULT = { proxy: false, available: false };",
     app_js,
     count=1,
-    flags=re.S,
 )
 if _n_ai != 1:
-    raise SystemExit("未能清理 AI 默认通道配置")
+    raise SystemExit("未能确认 AI_DEFAULT 安全占位")
+if re.search(r'atob\(\s*"[A-Za-z0-9+/=]{20,}"\s*\)', app_js):
+    raise SystemExit("检测到前端源码存在可疑 Base64 硬编码凭据")
 app_js = re.sub(r'publishableKey: "[^"]*"', 'publishableKey: ""', app_js, count=1)
 
 

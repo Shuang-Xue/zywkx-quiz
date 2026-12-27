@@ -61,27 +61,42 @@ async function sendReport(){
   btn.disabled = false; btn.textContent = "提交报错";
 }
 
-/* ---------- 模拟考试 ---------- */
-var EXKEY = "zywkx_exam_v1";
-var ex = (function(){
-  try{
-    var v = JSON.parse(localStorage.getItem(EXKEY) || "null");
-    if(!v || !Array.isArray(v.ids)) return null;
-    v.ids = v.ids.filter(function(id){ return byId.has(id); });
-    if(!v.ids.length) return null;
-    return v;
-  }catch(e){ return null; }
-})();
+/* ---------- 模拟考试（按账号 + 题库隔离，避免切库/换号串题） ---------- */
+var EXKEY_PREFIX = "zywkx_exam_v1";
+var ex = null;
 var exTimer = null, exCount = 20, exDur = 20;
 
-function saveEx(){ try{ localStorage.setItem(EXKEY, JSON.stringify(ex)); }catch(e){} }
+function examKey(){
+  var uid = (currentUser && currentUser.id) || "local";
+  var bid = (st && st.activeBank) || "default";
+  return EXKEY_PREFIX + "_" + uid + "_" + bid;
+}
+function loadExamForBank(){
+  clearInterval(exTimer); exTimer = null;
+  try{
+    var v = JSON.parse(localStorage.getItem(examKey()) || "null");
+    if(!v || !Array.isArray(v.ids)){ ex = null; return; }
+    v.ids = v.ids.filter(function(id){ return byId.has(id); });
+    if(!v.ids.length){ ex = null; return; }
+    if(typeof v.idx !== "number" || v.idx < 0 || v.idx >= v.ids.length) v.idx = 0;
+    ex = v;
+  }catch(e){ ex = null; }
+}
+function saveEx(){
+  try{
+    if(ex) localStorage.setItem(examKey(), JSON.stringify(ex));
+    else localStorage.removeItem(examKey());
+  }catch(e){}
+}
 function exFmt(ms){
   if(ms < 0) ms = 0;
   var m = Math.floor(ms / 60000), s = Math.floor(ms % 60000 / 1000);
   return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
 }
 function startExam(count, dur){
-  var ids = shuffle(QS.map(function(q){ return q.id; })).slice(0, count);
+  var pool = QS.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; });
+  if(!pool.length){ toast("当前题库暂无可用于模考的题目"); return; }
+  var ids = shuffle(pool).slice(0, count);
   ex = { ids: ids, answers: {}, start: Date.now(), end: Date.now() + dur * 60000, idx: 0, submitted: false, dur: dur };
   saveEx();
   render();
@@ -109,6 +124,7 @@ function gradeExam(){
   var correct = 0, wrong = [], unanswered = 0;
   ex.ids.forEach(function(id){
     var q = byId.get(id), a = ex.answers[id];
+    if(!q) return;
     if(a == null){ unanswered++; return; }
     if(a === q.answer) correct++; else wrong.push(id);
   });
@@ -121,6 +137,7 @@ function submitExam(auto){
   bumpTotal("practiced", ex.ids.length);
   ex.ids.forEach(function(id){
     var q = byId.get(id), a = ex.answers[id];
+    if(!q) return;
     if(a == null){ bumpTotal("passed", 1); markWrong(id, null, true); }
     else if(a === q.answer){ bumpTotal("answered", 1); bumpTotal("correct", 1); bumpQ(id, true); markRight(id); }
     else { bumpTotal("answered", 1); bumpQ(id, false); markWrong(id, a, false); }
@@ -166,6 +183,7 @@ function examHTML(){
 
 function examRunHTML(){
   var q = byId.get(ex.ids[ex.idx]);
+  if(!q){ ex = null; saveEx(); return examHTML(); }
   var picked = ex.answers[q.id];
   var answered = Object.keys(ex.answers).length;
   var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
@@ -204,6 +222,7 @@ function examResultHTML(){
   if(r.wrong.length){
     wrongHtml = r.wrong.map(function(id){
       var q = byId.get(id), a = ex.answers[id];
+      if(!q) return "";
       return '<details class="witem"><summary><span class="qs">题库 ' + q.no + ' · '
         + esc(q.stem.replace(/^\s*【[^】]*】\s*/, "").slice(0, 40)) + '…</span><span class="arw">›</span></summary>'
         + '<div class="wbody"><div class="row">你的答案：<b style="color:var(--danger)">' + LETTERS[a] + '．' + esc(q.options[a]) + '</b></div>'
@@ -344,16 +363,14 @@ function runSelfTest(){
     st.settings.examDate = "";
     // 9) 汇总用 count
     ok(bankSummary(DATA.banks[0].id).total === DATA.banks[0].count, "bankSummary 的 total 来自 count");
-    // 10) 收藏 / AI 体验额度与兑换码
+    // 10) 收藏 / AI 体验通道（前端不内嵌密钥）与额度/兑换码
     ok(typeof toggleMark === "function" && typeof allMarkIds === "function", "收藏函数存在");
-    ok(aiReady() === (OFFLINE ? false : true), OFFLINE ? "离线版未配置自备 API（aiReady=false）" : "公共体验通道可用（aiReady=true）");
-    ok(OFFLINE
-       ? !(AI_DEFAULT && AI_DEFAULT.endpoint && AI_DEFAULT.key && AI_DEFAULT.model)
-       : !!(AI_DEFAULT && AI_DEFAULT.endpoint && AI_DEFAULT.key && AI_DEFAULT.model),
-       OFFLINE ? "离线版已清除公共体验通道配置" : "公共体验通道配置已内置");
+    ok(!(AI_DEFAULT && (AI_DEFAULT.key || AI_DEFAULT.endpoint || AI_DEFAULT.model)),
+       "前端不再硬编码公共 AI 密钥与端点");
+    ok(aiReady() === false, "未配置自备 API 且未连接后端代理时 aiReady=false");
     var _hay = document.documentElement.innerHTML;
-    ok(OFFLINE || (_hay.indexOf(["ag", "nes"].join("")) < 0 && _hay.indexOf(AI_DEFAULT.key) < 0 && _hay.indexOf(AI_DEFAULT.endpoint) < 0),
-       OFFLINE ? "离线版不含公共通道信息" : "公共通道信息不出现在页面明文中");
+    ok(_hay.indexOf(["ag", "nes"].join("")) < 0 && _hay.indexOf("c2st") < 0,
+       "页面源码不含硬编码公共 AI 通道信息");
     ok(aiOutGet("none:x") === "", "aiOutGet 未命中返回空");
     st.ai = freshAiState();
     var _aq = aiQuotaInfo();
@@ -607,6 +624,7 @@ function runSelfTest(){
     var at = document.getElementById("appTitle"); if(at) at.textContent = "离线题库 · 抽题";
     var vt2 = document.getElementById("verTxt"); if(vt2) vt2.textContent = "v" + VER + " · 离线版";
     currentUser = { id: "offline", name: "离线同学" };
+    loadExamForBank();
     hideAuth();
     renderUser();
     render();
@@ -618,6 +636,7 @@ function runSelfTest(){
   if(DEMO){
     // GitHub Pages 演示版：纯本地存储
     currentUser = { id: "demo", name: "演示同学" };
+    loadExamForBank();
     hideAuth();
     renderUser();
     render();

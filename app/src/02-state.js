@@ -129,14 +129,19 @@ function bumpTotal(key, n){
   if(!st.daily[k]) st.daily[k] = {practiced:0, answered:0, correct:0, passed:0};
   st.daily[k][key] = (Number(st.daily[k][key]) || 0) + n;
 }
-function newRound(){
-  var keepNick = st.nickname, keepSet = st.settings;
+function newRound(keepMistakes){
+  var old = (st.banks && st.banks[st.activeBank]) || {};
   bindBankData(st.activeBank);
-  st.banks[st.activeBank] = freshBankState();
-  BANK_FIELDS.forEach(function(k){ st[k] = st.banks[st.activeBank][k]; });
-  st.nickname = keepNick;
-  st.settings = keepSet;
-  st.tab = "practice";
+  var fresh = freshBankState();
+  fresh.marks = old.marks || fresh.marks;
+  fresh.memoDone = old.memoDone || fresh.memoDone;
+  fresh.daily = old.daily || fresh.daily;
+  fresh.totals = old.totals || fresh.totals;
+  fresh.examHistory = old.examHistory || fresh.examHistory;
+  if(keepMistakes) fresh.mistakes = old.mistakes || st.mistakes || {};
+  fresh.tab = "practice";
+  st.banks[st.activeBank] = fresh;
+  BANK_FIELDS.forEach(function(k){ st[k] = fresh[k]; });
   st.memoId = 0;
   clearHist();
   save();
@@ -161,6 +166,7 @@ async function switchBank(id){
   if(st.tab === "banks") st.tab = "practice";
   st.memoId = 0;                          // 背题位置按题库计算，切库归零
   clearHist();                            // 跨题库的快照指向别的题号，不能留
+  if(typeof loadExamForBank === "function") loadExamForBank();  // 按题库切换模考状态
   // 数据是后加载的：若队列为空且无历史，则补一份（跳过缺图题）
   if((!st.queue || !st.queue.length) && !(st.used && st.used.length)){
     st.queue = shuffle(QS.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; }));
@@ -237,7 +243,7 @@ function applySnap(sn){
   st.revealed = !!sn.revealed;
   st.passed = !!sn.passed;
   padSel = 0;
-  save(); render();
+  persistLocal(); render();
   if(padRAF) padHighlight();
 }
 /* 回看只读缓存里的快照：不改已练题数、正确率与错题本 */
@@ -317,7 +323,11 @@ function memoIndex(){
 }
 function memoDoneCount(){
   var d = st.memoDone || {};
-  return Object.keys(d).filter(function(k){ return !!d[k]; }).length;
+  return Object.keys(d).filter(function(k){
+    if(!d[k]) return false;
+    var q = byId.get(Number(k));
+    return !!(q && !q.fimg);
+  }).length;
 }
 function isMemoDone(id){
   return !!(st.memoDone && st.memoDone[id]);

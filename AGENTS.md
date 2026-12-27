@@ -22,7 +22,7 @@
 | `app/admin_template.html` | 管理后台模板（占位 `/*__QIDX__*/` `/*__BANKS__*/`） |
 | `app/build.py` | 构建脚本：题库 → `site/`、`site/admin.html`、`site/banks/*.json`、PWA 资源、`docs/` |
 | `app/build_offline.py` | 生成离线单文件版 `offline/中医外科学-抽题练习-离线版.html` |
-| `app/notice.json` + `app/VERSION` | 版本号（当前 3.6.0）与更新公告（`version` 必须等于 `VERSION`） |
+| `app/notice.json` + `app/VERSION` | 版本号（当前 3.6.1）与更新公告（`version` 必须等于 `VERSION`） |
 | `app/pwa/` | `manifest.json`、`sw.js`（学生端）、`admin-manifest.json`（管理端）、图标 |
 | `server.py` | 后端：静态托管 `site/` + 全部 API + 双存储（SQLite / Supabase） |
 | `banks/` `explain/` | 题库源数据与解析（由脚本生成，不要手改 JSON） |
@@ -82,7 +82,10 @@ meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTi
 - **背题模式（v3.3.0，`settings.memo` + `state.memoId`；v3.4.0 加「已背过」）**：不走答题流程，直接标出正确选项、常驻解析，按题号顺序翻题。入口两个：`我的 → 学习设置` 的开关与练习页操作区「背题模式」按钮（`memoOpen()` / `memoClose()`，`app/src/02-state.js`）；渲染与绑定在 `memoHTML()` / `bindMemo()`（`app/src/07-render.js`），`render()` 在 `st.tab === "practice" && st.settings.memo` 时优先走背题视图。位置存 `state.memoId`（按 `no` 排序的 `memoOrder()` 里定位，不用 `cur`），`memoGo(step)` 只改 `memoId` 与存档，**不碰 `queue / used / stats / mistakes / cur`**，所以背题不涨已练题数、不进错题本。「背完这题」= 退出背题并 `reviewOne(id, "single")`。切题库、`newRound()`、`resetBankProgress()` 都要把 `memoId` 归零（题号按题库算，跨库会串位）。自检 21 组用例覆盖这些语义。
   - **已背过标记**存 `state.banks.<id>.memoDone`（题号 → 时间戳），在 `BANK_FIELDS`、`freshBankState()`、`normalizeBank()` 三处都要登记，否则换设备会丢；`resetBankProgress()` 与收藏一样保留它（背题标记不属于练习进度）。`toggleMemoDone()` 只写 `memoDone`，`memoDoneNext()` 在「只看未背过」开着且刚标记时自动 `memoGo(1)`。
   - **只看未背过**是 `settings.memoOnlyNew`（随账号同步），筛选写在 `memoList()` 里：`memoList(true)` 取全量、默认按筛选返回；全部背过时自动不筛，避免空列表。`memoOpen()` 判定的是「当前 `memoId` 不在筛选结果里才重置」，不能用 `byId.has()`。自检 22 组用例覆盖标记/筛选/取消。
-- **AI 增强解析**：未填自己 API 的用户走默认体验通道（配置在 `app/src/04-ai.js` 的 `AI_DEFAULT`，base64 混淆、对用户隐藏）；每人每天 `AI_DAILY_FREE = 10` 题（重复生成也计次）；用尽弹窗引导填自己的 API。额度与兑换码状态存 `st.ai`，随账号同步。兑换码规则在 `app/src/04-ai.js` 的 `AI_REDEEM_CODES`：`kfcv50`（仅周四、当日上限 50、24h 冷却）、`哦鲸鲸`（每人一次，50% 得 10 次）。新增兑换码只加规则表，界面不写通用兑换码说明。
+- **AI 增强解析（v3.6.1 起改走服务端代理）**：已彻底移除前端 `app/src/04-ai.js` 中旧版 Base64 编码的 `AI_DEFAULT` 凭据。现在服务端通过环境变量 `ZYWKX_AI_ENDPOINT` / `ZYWKX_AI_KEY` / `ZYWKX_AI_MODEL` / `ZYWKX_AI_DAILY_LIMIT` 提供 `GET /api/ai/status` 与 `POST /api/ai/explain`（SSE 流式代理、按账号每日限额、线程安全内存计数、失败退还）；未配置环境变量时公共通道自动关闭，仅保留用户「自备 API」。
+- **后端安全与性能约定（v3.6.1）**：`server.py` 统一附加 `X-Content-Type-Options` / `X-Frame-Options` / `Referrer-Policy` 安全头、禁用 `list_directory()`、对带 `Origin` 的写请求校验同源；`ZYWKX_TRUST_PROXY=1` 控制是否采信 `X-Forwarded-For` / `X-Real-IP`；多线程共享状态全部加 `threading.Lock`（移除 `STORE_REF`）；`SupabaseStore._select_all()` 循环翻页避免 1000 行截断；`/api/admin/users` 用 `list_sessions_all()` 消除 N+1；`create_users_bulk()` 改为每批 200 条数组 POST；`find_user(username, fresh=False)` 仅在 `require_user()` 中启用复制延迟重试。
+- **v3.6.1 前端修复**：`restart()` 改调 `newRound(true)`（不再误用 `freshState()` 清空所有题库与设置）；`exportMistakes()` 改用具体色值并动态取当前题库名；`exportMarks()` 转义昵称并补绑 `[data-retry]`；模考 `EXKEY` 按 `账号 + 题库` 隔离并排除 `fimg`；`maybeShowSponsor()` 读取 `localStorage` 当日标记；回看态按 `Enter` 调 `goForward()`、`applySnap()` 改用 `persistLocal()`；同步增加 `conflict` 状态避免 409 死循环且 `applyRemoteState()` 保留云端 `updatedAt`。
+- **最新协作进度**：见根目录 `处理日志.md`。
 - **手柄控制（`app/src/05-client.js`）**：手柄光标是 `.opt.pad`（accent 圆环 + 字母红底），和「已选」的 `.opt.sel` 是两套类，别混。`padHighlight()` 必须同时满足「`gamepadEnabled()` 为真 + `firstPad()` 有已连接手柄」才画光标，否则只负责清掉残留 `.pad`——历史 bug：开关开着但没连手柄时，`render()` 末尾的 `padHighlight()` 会按 `padSel=0` 把 A 选项一直画成高亮。自检里 18 项覆盖这个回归。
 - **离线单文件版**：`offline/…离线版.html` 内嵌 5032 题，无登录/无云同步，保留自备 API 的 AI 解析；报错/反馈改为邮件联系 `dongzirui62@gszy.edu.cn`。
 - **PWA**：`sw.js` 只缓存页面外壳，**`/api/*` 一律不拦截不缓存**（旧版缓存过接口，会导致串号/旧数据）；缓存名 `zywkx-pwa-<版本>`，发版自动清旧缓存。后台 `admin.html` 也有独立 manifest 可安装为「数据后台」。

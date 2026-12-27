@@ -90,6 +90,15 @@ function bindMarks(){
       d.insertAdjacentHTML("beforeend", witemBody(Number(d.dataset.id)));
     });
   });
+  // 收藏夹里也要确保「只练这题」的事件委托已绑定（防止未访问错题本时点击无效）
+  var view = document.getElementById("view");
+  if(view && !view.dataset.retryBound){
+    view.dataset.retryBound = "1";
+    view.addEventListener("click", function(e){
+      var b = e.target.closest ? e.target.closest("[data-retry]") : null;
+      if(b && b.dataset.retry) reviewOne(Number(b.dataset.retry));
+    });
+  }
 }
 function startMarked(){
   var ids = allMarkIds();
@@ -144,7 +153,7 @@ function exportMarks(){
     + '@media print{body{padding:0 6mm}section{page-break-inside:avoid}}'
     + '</style></head><body>'
     + '<h1><span>' + esc(bk ? bk.name : "") + '</span> · 收藏夹</h1>'
-    + '<div class="meta">共 ' + ids.length + ' 题 · ' + (st.nickname || "同学") + ' · 导出于 ' + todayKey() + '</div>'
+    + '<div class="meta">共 ' + ids.length + ' 题 · ' + esc(st.nickname || "同学") + ' · 导出于 ' + todayKey() + '</div>'
     + body
     + '</body></html>';
   downloadText(doc, "收藏夹-" + todayKey() + ".html", "text/html");

@@ -4,6 +4,41 @@
 
 ---
 
+## v3.6.1 — 2026-12-27
+
+按全面代码审查结果，完成安全加固、关键 Bug 修复与服务端性能优化。
+
+### 安全
+
+- **移除前端硬编码的公共 AI 通道密钥**：删去 `app/src/04-ai.js` 中 Base64 编码的端点/Key/模型，改为服务端代理 `GET /api/ai/status` + `POST /api/ai/explain`（读取环境变量 `ZYWKX_AI_ENDPOINT` / `ZYWKX_AI_KEY` / `ZYWKX_AI_MODEL` / `ZYWKX_AI_DAILY_LIMIT`，按账号每日限额）。请在服务商控制台立即吊销并轮换此前曾提交到公开仓库的旧 Key。
+- **反向代理限速支持**：新增 `ZYWKX_TRUST_PROXY=1`，仅在显式开启时读取 `X-Forwarded-For` / `X-Real-IP`，避免所有用户共享代理 IP 互相锁死。
+- **安全响应头与基础防护**：`server.py` 统一附加 `X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: same-origin`；重写 `list_directory()` 禁用目录列表（403）；对携带 `Origin` 的状态变更 API 校验同源（防 CSRF）。
+- **修复导出与部署脚本细节**：`app/src/08-marks.js` 的 `exportMarks()` 补充 `esc(st.nickname)`；`deploy/install.sh` 移除弱默认密码 `admin123`，留空时由服务端生成一次性随机密码并提示查看日志。
+
+### 修复
+
+- **「再练一轮」误清全局状态**：`app/src/06-appearance.js` 的 `restart()` 改为调用 `newRound(true)`，仅重置当前题库本轮进度与正确率，保留错题本、收藏、已背过、打卡、累计统计、模考历史、其他题库、设置、`ai` 与 `rev`。
+- **错题本导出样式失效与标题写死**：`app/src/03-search.js` 的 `exportMistakes()` 将未定义的 CSS 变量改为具体色值，并根据当前题库动态生成标题与文件名。
+- **模拟考试串题与缺图题**：`app/src/12-exam.js` 将模考本地键按 `账号 + 题库` 隔离（切库/登录时重载、退出时停表），`startExam()` 过滤 `fimg` 缺图题，补充缺失题目的空值保护。
+- **收藏夹「只练这题」无响应**：`app/src/08-marks.js` 的 `bindMarks()` 补绑 `[data-retry]` 事件委托。
+- **赞助弹窗刷新重复弹出**：`app/src/11-features.js` 的 `maybeShowSponsor()` 读取 `localStorage` 当日标记，不再只在内存中判重；`renderUpdateNotice()` 对公告条目做 `esc()` 转义。
+- **回看快捷键与无谓云推送**：`app/src/09-bindings.js` 回看态下按 `Enter` 调用 `goForward()`；`app/src/02-state.js` 的 `applySnap()` 改用 `persistLocal()`，`memoDoneCount()` 排除缺图/过期题 ID；`app/src/10-cloud.js` 新增 `conflict` 同步状态避免 409 后反复重试，`applyRemoteState()` 保留云端 `updatedAt`。
+
+### 性能与可靠性
+
+- **Supabase 分页**：`SupabaseStore._select_all()` 循环翻页，避免 `list_users()`、`list_states()`、`list_sessions_all()` 在超过 1000 行时被 PostgREST 静默截断。
+- **消除 `/api/admin/users` 的 N+1 查询**：改为先过滤分页，再用一次 `list_sessions_all("user", now_ts)` 统计在线会话数。
+- **批量导入优化与状态码**：`SupabaseStore.create_users_bulk()` 改为每批 200 条数组 POST；无有效导入行时返回 HTTP `400`。
+- **减少无谓读延迟**：`find_user(username, fresh=False)` 仅在 `require_user()` 中启用复制延迟重试，加快新增账号查重与未命中登录。
+- **多线程安全**：为 `_LOGIN_FAILS`、`_DISABLED_CACHE`、`_STATS_CACHE`、`_AI_USAGE` 加 `threading.Lock`，移除全局 `STORE_REF`；修复 `admin_must_change()` 仅查最近 50/20 条审计日志的问题。
+
+### 工程化
+
+- `app/build.py`：兼容 `ZYWKX_SHARE`（保留旧 `ZYwkx_SHARE` 兜底）；修正 `README.md` 版本号替换正则；构建前清理 `site/banks/` 与 `docs/banks/` 中已废弃的旧 JSON（如 `neike.json`）；仅在 `site/sw.js` 注入后台预缓存条目。
+- `app/pwa/sw.js`：收紧 `isAdminPage()` 路径匹配；避免 `docs/` 演示站预缓存不存在的 `admin.html`。
+- `app/build_offline.py`：更新 `AI_DEFAULT` 安全校验，并拦截可疑 Base64 硬编码凭据。
+- `app/smoke.py`：`finally` 中清理无头浏览器临时目录并关闭临时 HTTP 服务。
+
 ## v3.6.0 — 2026-12-20
 
 界面视觉精修，不改任何业务逻辑、数据结构与接口。

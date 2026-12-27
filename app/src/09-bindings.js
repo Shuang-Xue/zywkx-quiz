@@ -108,7 +108,9 @@ document.addEventListener("keydown", function(e){
     else if(k === "N"){ e.preventDefault(); pass(); }
     else if(e.key === "Enter"){ e.preventDefault(); submit(); }
   }else if(e.key === "Enter" || k === "N"){
-    e.preventDefault(); serveNext();
+    e.preventDefault();
+    if(histFwd.length && e.key === "Enter") goForward();
+    else serveNext();
   }
 });
 

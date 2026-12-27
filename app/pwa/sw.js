@@ -14,12 +14,10 @@ const QS = self.location.search || "";
 const PRECACHE = [
   "./" + QS,
   "./index.html" + QS,
-  "./admin.html" + QS,
+  /*__ADMIN_PRECACHE__*/
   "./icon-192.png" + QS,
   "./icon-512.png" + QS,
-  "./admin-icon-192.png" + QS,
-  "./manifest.json" + QS,
-  "./admin-manifest.json" + QS
+  "./manifest.json" + QS
 ];
 const API_PREFIX = "/api/";
 const ADMIN_PAGES = ["/admin", "/admin.html", "/admin/"];
@@ -47,7 +45,8 @@ self.addEventListener("activate", function (e) {
 
 function isAdminPage(pathname) {
   for (let i = 0; i < ADMIN_PAGES.length; i++) {
-    if (pathname.slice(-ADMIN_PAGES[i].length) === ADMIN_PAGES[i]) return true;
+    const p = ADMIN_PAGES[i];
+    if (pathname === p || pathname.slice(-(p.length + 1)) === "/" + p.slice(1)) return true;
   }
   return false;
 }

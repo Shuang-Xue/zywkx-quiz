@@ -90,6 +90,7 @@ function maybeShowSponsor(){
   if(!st || !st.daily) return;
   var tk = todayKey();
   if(_sponsorShown === tk) return;
+  try{ if(localStorage.getItem(sponsorFlagKey()) === "1"){ _sponsorShown = tk; return; } }catch(e){}
   if(sponsorTodayCount() <= SPONSOR_THRESHOLD) return;
   _sponsorShown = tk;
   try{ localStorage.setItem(sponsorFlagKey(), "1"); }catch(e){}
@@ -311,7 +312,7 @@ function renderUpdateNotice(){
   var t = gel("updTitle"), s = gel("updSub"), l = gel("updList");
   if(t) t.textContent = "v" + VER + " · " + (n.title || "更新内容");
   if(s){ s.textContent = n.sub || ""; s.hidden = !n.sub; }
-  if(l) l.innerHTML = (n.items || []).map(function(x){ return "<li>" + x + "</li>"; }).join("");
+  if(l) l.innerHTML = (n.items || []).map(function(x){ return "<li>" + esc(x) + "</li>"; }).join("");
 }
 function showUpdate(){
   if(!gel("mUpdate")) return;
@@ -681,18 +682,21 @@ function meHTML(){
           + '<div class="shade">部分厂商不支持 /models 列表或不支持浏览器跨域，此时可手动填写模型名。'
           + '支持 OpenAI 及任何兼容 /chat/completions 的服务；若提示失败，多为端点不支持浏览器跨域。</div></div>';
   }else{
-    var _aiQ = aiQuotaInfo();
-    html += '<div class="card" id="meAiCard"><div class="sec">AI 增强解析 <span>' + (_aiOwn ? '自备 API' : '公共体验') + '</span></div>'
-          + '<div class="aiquota' + (_aiOwn ? ' own' : '') + '">'
-          +   (_aiOwn
-                ? '当前使用自备 API，不限次数，也不占用每日体验额度。'
-                : '今日体验额度：已用 <b>' + _aiQ.used + '</b> / <b>' + _aiQ.limit + '</b> 题'
-                  + (_aiQ.boosted ? '（今日兑换加成）' : '') + (_aiQ.left <= 0 ? '，今日额度已用完' : '，剩余 <b>' + _aiQ.left + '</b> 题')
-                  + (_aiQ.bonus > 0 ? '；额外解析机会 <b>' + _aiQ.bonus + '</b> 次' : ''))
-          + '</div>'
+    var _aiQ = AI_SERVER_QUOTA
+      ? { used: AI_SERVER_QUOTA.used, limit: AI_SERVER_QUOTA.dailyLimit, left: AI_SERVER_QUOTA.left, boosted: false, bonus: 0 }
+      : aiQuotaInfo();
+    var _aiModeLabel = _aiOwn ? "自备 API" : (AI_DEFAULT && AI_DEFAULT.available ? "公共体验" : "未配置");
+    var _aiBanner = _aiOwn
+      ? "当前使用自备 API，不限次数，也不占用每日体验额度。"
+      : (AI_DEFAULT && AI_DEFAULT.available
+          ? ('今日体验额度：已用 <b>' + _aiQ.used + '</b> / <b>' + _aiQ.limit + '</b> 题'
+            + (_aiQ.left <= 0 ? '，今日额度已用完' : '，剩余 <b>' + _aiQ.left + '</b> 题'))
+          : '公共 AI 体验通道暂未开启，如需使用请在下方填写自己的 API（Key 仅存本机，不上传本站）。');
+    html += '<div class="card" id="meAiCard"><div class="sec">AI 增强解析 <span>' + _aiModeLabel + '</span></div>'
+          + '<div class="aiquota' + (_aiOwn ? ' own' : '') + '">' + _aiBanner + '</div>'
           + _aiFields
-          + '<div class="shade">未填写自己的 API 时，使用<b>公共体验通道</b>：每天可生成 10 题（同一题重复生成也计 1 次；'
-          + '生成失败不扣次数），用完后次日重置。填写自己的 API 后不限次数，也不占用每日体验额度。'
+          + '<div class="shade">公共体验通道由服务端代理并按账号每日限额（密钥不会下发到浏览器）。'
+          + '填写自己的 API 后不限次数，也不占用每日体验额度。'
           + '部分厂商不支持 /models 列表或不支持浏览器跨域，此时可手动填写模型名。'
           + 'Key 只保存在本机浏览器，<b>不会上传本站、也不会随账号同步</b>；'
           + '点「AI 增强解析」时，题目内容与 Key 直接发往你填写的端点。支持 OpenAI 及任何兼容 /chat/completions 的服务，'

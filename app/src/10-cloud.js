@@ -51,8 +51,8 @@ function setSync(state, text){
   syncState = state;
   var box = authEl("syncBox"), txt = authEl("syncTxt");
   if(!box) return;
-  box.className = "sync " + state;
-  txt.textContent = text || (state === "saving" ? "同步中…" : state === "saved" ? "已同步" : state === "error" ? "同步失败" : "云端同步");
+  box.className = "sync " + (state === "conflict" ? "error" : state);
+  txt.textContent = text || (state === "saving" ? "同步中…" : state === "saved" ? "已同步" : state === "conflict" ? "云端有更新" : state === "error" ? "同步失败" : "云端同步");
 }
 
 function normalizeSettings(raw){
@@ -267,7 +267,7 @@ async function pushNow(silent, force){
       if(e.status === 409 && e.data && e.data.state){
         var remote = e.data.state;
         if(silent && !force){
-          setSync("error", "云端有更新");
+          setSync("conflict", "云端有更新");
           return;
         }
         if(!force){
@@ -309,11 +309,11 @@ function scheduleRetry(){
   retryCount++;
   retryTimer = setTimeout(function(){ retryTimer = null; pushNow(true); }, delay);
 }
-// 应用服务器状态（不触发上传）
+// 应用服务器状态（不触发上传，保留云端 updatedAt）
 function applyRemoteState(remote){
   applyingRemote = true;
   st = normalizeState(remote);
-  save();
+  persistLocal();
   applyingRemote = false;
   render();
   setSync("saved");
@@ -468,6 +468,8 @@ async function doLogout(){
   try{ await apiReq("POST", "/api/user/logout", {}); }catch(e){}
   currentUser = null;
   clearInterval(restTimer);
+  if(typeof exTimer !== "undefined"){ clearInterval(exTimer); exTimer = null; }
+  if(typeof AI_DEFAULT === "object" && AI_DEFAULT){ AI_DEFAULT.available = false; AI_SERVER_QUOTA = null; }
   showAuth();
   setAuthErr("");
   toast("已退出登录");
@@ -549,8 +551,10 @@ async function enterApp(session){
   try{ if(uid) localStorage.setItem(USER_KEY, uid); }catch(e){}
   try{ localStorage.setItem(KEY, JSON.stringify(serializeState())); }catch(e){}
   currentUser = user;
+  if(typeof loadExamForBank === "function") loadExamForBank();
   renderUser();
   await syncOnLogin();
+  if(typeof refreshAiStatus === "function") refreshAiStatus().then(function(){ if(st.tab === "practice" || st.tab === "me") render(); });
   hideAuth();
   render();
   startRestTimer();

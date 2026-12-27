@@ -19,6 +19,7 @@ import re
 import secrets
 import sqlite3
 import sys
+import threading
 import time
 import traceback
 import urllib.error
@@ -45,6 +46,11 @@ LOGIN_TRACK_MAX = 5000
 STATS_TTL = 30
 # 停用账号名单缓存时间（秒），避免每个请求都查一次标记表
 DISABLED_TTL = 10
+# 多线程共享状态锁（ThreadingHTTPServer）
+_LOGIN_MUTEX = threading.Lock()
+_CACHE_MUTEX = threading.Lock()
+_AI_MUTEX = threading.Lock()
+_AI_USAGE = {}   # {(day_key, username): count}
 
 
 class ApiError(Exception):
@@ -134,34 +140,37 @@ def _login_key(ip, username):
 
 def login_locked_for(key):
     """返回剩余锁定秒数；0 表示未锁定。"""
-    rec = _LOGIN_FAILS.get(key)
-    if not rec or not rec.get("lock_until"):
-        return 0
-    left = int(rec["lock_until"] - time.time())
-    if left <= 0:
-        _LOGIN_FAILS.pop(key, None)
-        return 0
-    return left
+    with _LOGIN_MUTEX:
+        rec = _LOGIN_FAILS.get(key)
+        if not rec or not rec.get("lock_until"):
+            return 0
+        left = int(rec["lock_until"] - time.time())
+        if left <= 0:
+            _LOGIN_FAILS.pop(key, None)
+            return 0
+        return left
 
 
 def login_fail(key):
     now = time.time()
-    if len(_LOGIN_FAILS) > LOGIN_TRACK_MAX:
-        for k in [k for k, v in _LOGIN_FAILS.items() if not v.get("lock_until") or v["lock_until"] <= now]:
-            _LOGIN_FAILS.pop(k, None)
-    rec = _LOGIN_FAILS.get(key)
-    if not rec or now - rec.get("first", 0) > LOGIN_WINDOW:
-        rec = {"count": 0, "first": now, "lock_until": 0}
-    rec["count"] = int(rec.get("count") or 0) + 1
-    if rec["count"] >= LOGIN_MAX_FAILS:
-        rec["lock_until"] = now + LOGIN_LOCK
-        rec["count"] = 0
-        rec["first"] = now
-    _LOGIN_FAILS[key] = rec
+    with _LOGIN_MUTEX:
+        if len(_LOGIN_FAILS) > LOGIN_TRACK_MAX:
+            for k in [k for k, v in _LOGIN_FAILS.items() if not v.get("lock_until") or v["lock_until"] <= now]:
+                _LOGIN_FAILS.pop(k, None)
+        rec = _LOGIN_FAILS.get(key)
+        if not rec or now - rec.get("first", 0) > LOGIN_WINDOW:
+            rec = {"count": 0, "first": now, "lock_until": 0}
+        rec["count"] = int(rec.get("count") or 0) + 1
+        if rec["count"] >= LOGIN_MAX_FAILS:
+            rec["lock_until"] = now + LOGIN_LOCK
+            rec["count"] = 0
+            rec["first"] = now
+        _LOGIN_FAILS[key] = rec
 
 
 def login_clear(key):
-    _LOGIN_FAILS.pop(key, None)
+    with _LOGIN_MUTEX:
+        _LOGIN_FAILS.pop(key, None)
 
 
 def mask_ip(ip):
@@ -178,33 +187,85 @@ _DISABLED_CACHE = {"at": 0.0, "set": set()}
 
 
 def invalidate_disabled_cache():
-    _DISABLED_CACHE["at"] = 0.0
+    with _CACHE_MUTEX:
+        _DISABLED_CACHE["at"] = 0.0
 
 
 def disabled_usernames(store, force=False):
     now = time.time()
-    if force or now - float(_DISABLED_CACHE.get("at") or 0) > DISABLED_TTL:
-        try:
-            _DISABLED_CACHE["set"] = set(store.list_disabled())
+    with _CACHE_MUTEX:
+        fresh = (not force) and (now - float(_DISABLED_CACHE.get("at") or 0) <= DISABLED_TTL)
+        if fresh:
+            return set(_DISABLED_CACHE["set"])
+    try:
+        items = set(store.list_disabled())
+        with _CACHE_MUTEX:
+            _DISABLED_CACHE["set"] = items
             _DISABLED_CACHE["at"] = now
-        except Exception:
-            traceback.print_exc()
-    return _DISABLED_CACHE["set"]
+        return set(items)
+    except Exception:
+        traceback.print_exc()
+        with _CACHE_MUTEX:
+            return set(_DISABLED_CACHE["set"])
 
 
 _STATS_CACHE = {"at": 0.0, "data": None}
 
 
 def invalidate_stats_cache():
-    _STATS_CACHE["at"] = 0.0
-    _STATS_CACHE["data"] = None
+    with _CACHE_MUTEX:
+        _STATS_CACHE["at"] = 0.0
+        _STATS_CACHE["data"] = None
 
 
-def prepare_items(raw_items):
+def ai_proxy_config():
+    endpoint = (os.environ.get("ZYWKX_AI_ENDPOINT") or "").strip().rstrip("/")
+    key = (os.environ.get("ZYWKX_AI_KEY") or "").strip()
+    model = (os.environ.get("ZYWKX_AI_MODEL") or "").strip()
+    try:
+        daily_limit = max(1, min(1000, int(os.environ.get("ZYWKX_AI_DAILY_LIMIT") or "10")))
+    except Exception:
+        daily_limit = 10
+    return {"endpoint": endpoint, "key": key, "model": model, "daily_limit": daily_limit,
+            "enabled": bool(endpoint and key and model)}
+
+
+def ai_usage_info(username, daily_limit):
+    day = datetime.now(TZ).date().isoformat()
+    with _AI_MUTEX:
+        # 清理非当日记录，防止内存无界增长
+        stale = [k for k in _AI_USAGE.keys() if k[0] != day]
+        for k in stale:
+            _AI_USAGE.pop(k, None)
+        used = int(_AI_USAGE.get((day, username)) or 0)
+    return {"day": day, "used": used, "dailyLimit": daily_limit, "left": max(0, daily_limit - used)}
+
+
+def ai_usage_consume(username, daily_limit):
+    day = datetime.now(TZ).date().isoformat()
+    with _AI_MUTEX:
+        key = (day, username)
+        used = int(_AI_USAGE.get(key) or 0)
+        if used >= daily_limit:
+            return False, used
+        _AI_USAGE[key] = used + 1
+        return True, used + 1
+
+
+def ai_usage_refund(username, day):
+    with _AI_MUTEX:
+        key = (day, username)
+        used = int(_AI_USAGE.get(key) or 0)
+        if used > 0:
+            _AI_USAGE[key] = used - 1
+
+
+def prepare_items(raw_items, store=None):
     """导入前全量校验：返回 (待写入行, 跳过列表, 无效列表)，不做任何写入。"""
     existing = set()
     try:
-        existing = {str(u.get("username") or "") for u in (STORE_REF.get("store").list_users() if STORE_REF.get("store") else [])}
+        if store is not None:
+            existing = {str(u.get("username") or "") for u in store.list_users()}
     except Exception:
         traceback.print_exc()
     ready, skipped, invalid, seen = [], [], [], set()
@@ -229,18 +290,19 @@ def prepare_items(raw_items):
     return ready, skipped, invalid
 
 
-# 让 prepare_items() 能拿到当前存储；route() 里每次请求设置
-STORE_REF = {}
-
-
 def admin_must_change(store, username):
     """初始管理员密码（自动生成或环境变量指定）在首次改密前视为「待改密」。"""
     try:
-        changed = store.list_audit(50, "admin.password.change")
-        if any(str(r.get("actor") or "") == username for r in changed):
+        boot = [r for r in store.list_audit(200, "admin.bootstrap")
+                if str(r.get("target") or "") == username]
+        if not boot:
             return False
-        boot = store.list_audit(20, "admin.bootstrap")
-        return any(str(r.get("target") or "") == username for r in boot)
+        latest_boot = max(str(r.get("ts") or "") for r in boot)
+        changed = [r for r in store.list_audit(500, "admin.password.change")
+                   if str(r.get("actor") or "") == username]
+        if any(str(r.get("ts") or "") >= latest_boot for r in changed):
+            return False
+        return True
     except Exception:
         return False
 
@@ -354,7 +416,7 @@ class SQLiteStore:
     def update_admin_password(self, username, password_hash):
         self._run("UPDATE admins SET password_hash=? WHERE username=?", (password_hash, username))
 
-    def find_user(self, username):
+    def find_user(self, username, fresh=False):
         return self._one("SELECT * FROM users WHERE username=?", (username,))
 
     def list_users(self):
@@ -435,6 +497,10 @@ class SQLiteStore:
     def list_sessions(self, kind, username, now_ts):
         return self._all("SELECT * FROM sessions WHERE kind=? AND username=? AND expires_at>?",
                          (kind, username, int(now_ts)))
+
+    def list_sessions_all(self, kind, now_ts):
+        return self._all("SELECT username FROM sessions WHERE kind=? AND expires_at>?",
+                         (kind, int(now_ts)))
 
     def delete_user_sessions(self, kind, username):
         self._run("DELETE FROM sessions WHERE kind=? AND username=?", (kind, username))
@@ -522,6 +588,23 @@ class SupabaseStore:
         res = self._req("GET", table, params=p)
         return res if isinstance(res, list) else []
 
+    def _select_all(self, table, params=None, page_size=1000):
+        """PostgREST 默认单次最多返回 1000 行；循环翻页避免数据静默截断。"""
+        out = []
+        offset = 0
+        while True:
+            p = {"select": "*", "limit": str(page_size), "offset": str(offset)}
+            if params:
+                p.update(params)
+            batch = self._req("GET", table, params=p)
+            if not isinstance(batch, list) or not batch:
+                break
+            out.extend(batch)
+            if len(batch) < page_size:
+                break
+            offset += len(batch)
+        return out
+
     # Meoo 云数据库的 REST 读请求存在约 1–2 秒的复制延迟：刚写入的记录第一次读可能读不到。
     # 对「刚写入就必须读到」的查询（登录查用户、校验会话），查不到时短暂重试。
     FRESH_DELAYS = (0.2, 0.3, 0.45, 0.65, 0.9)
@@ -564,12 +647,13 @@ class SupabaseStore:
     def update_admin_password(self, username, password_hash):
         self._patch("admins", {"username": "eq." + username}, {"password_hash": password_hash})
 
-    def find_user(self, username):
-        rows = self._select_fresh("users", {"username": "eq." + username, "limit": "1"})
+    def find_user(self, username, fresh=False):
+        params = {"username": "eq." + username, "limit": "1"}
+        rows = self._select_fresh("users", params) if fresh else self._select("users", params)
         return rows[0] if rows else None
 
     def list_users(self):
-        rows = self._select("users")
+        rows = self._select_all("users", {"order": "created_at.desc,username.asc"})
         rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("username") or "")), reverse=True)
         return rows
 
@@ -586,11 +670,18 @@ class SupabaseStore:
         return res[0] if isinstance(res, list) and res else None
 
     def create_users_bulk(self, rows, created_at):
-        """REST 无跨行事务：逐条写入，失败即停止并抛出，由调用方按「已写入 N 个」回报。"""
+        """分批数组 POST（每批 200 条），减少往返次数并在失败时如实回报已写入数。"""
         done = 0
-        for r in rows:
-            self.create_user(r["username"], r.get("name") or "", r["password_hash"], created_at)
-            done += 1
+        chunk_size = 200
+        for i in range(0, len(rows), chunk_size):
+            chunk = [
+                {"username": r["username"], "display_name": r.get("name") or "",
+                 "password_hash": r["password_hash"], "must_change_password": 1,
+                 "created_at": created_at, "last_login_at": None}
+                for r in rows[i:i + chunk_size]
+            ]
+            self._req("POST", "users", body=chunk, prefer="return=minimal")
+            done += len(chunk)
         return done
 
     def set_user_disabled(self, username, disabled, reason, updated_at):
@@ -644,6 +735,10 @@ class SupabaseStore:
         return self._select("sessions", {"kind": "eq." + kind, "username": "eq." + username,
                                          "expires_at": "gt.%d" % int(now_ts)})
 
+    def list_sessions_all(self, kind, now_ts):
+        return self._select_all("sessions", {"select": "username", "kind": "eq." + kind,
+                                             "expires_at": "gt.%d" % int(now_ts)})
+
     def delete_user_sessions(self, kind, username):
         self._delete("sessions", {"kind": "eq." + kind, "username": "eq." + username})
 
@@ -652,7 +747,7 @@ class SupabaseStore:
         return rows[0] if rows else None
 
     def list_states(self):
-        return self._select("quiz_state")
+        return self._select_all("quiz_state")
 
     def save_state(self, owner_id, owner_name, state_text, base_rev, updated_at):
         """调用数据库函数 save_quiz_state 做原子条件更新（不依赖可能滞后的 REST 读）。"""
@@ -844,6 +939,16 @@ class AppHandler(SimpleHTTPRequestHandler):
     def log_message(self, fmt, *args):
         sys.stderr.write("[%s] %s\n" % (self.log_date_time_string(), fmt % args))
 
+    def end_headers(self):
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "same-origin")
+        super().end_headers()
+
+    def list_directory(self, path):
+        self.send_error(403, "Directory listing disabled")
+        return None
+
     def cookie_token(self, name):
         try:
             c = SimpleCookie()
@@ -912,7 +1017,7 @@ class AppHandler(SimpleHTTPRequestHandler):
         u = self.session_username("user", COOKIE_USER)
         if not u:
             raise ApiError(401, "请先登录")
-        row = self.store.find_user(u)
+        row = self.store.find_user(u, fresh=True)
         if not row:
             raise ApiError(401, "账号不存在")
         if u in disabled_usernames(self.store):
@@ -971,6 +1076,8 @@ class AppHandler(SimpleHTTPRequestHandler):
     def handle_api(self, method, path):
         self._extra_cookies = []
         try:
+            if method in ("POST", "PUT", "DELETE"):
+                self._check_origin()
             result = self.route(method, path)
             if result is not None:
                 self.send_json(result)
@@ -982,15 +1089,99 @@ class AppHandler(SimpleHTTPRequestHandler):
             traceback.print_exc()
             self.send_json({"ok": False, "error": "服务器内部错误", "message": "服务器内部错误"}, 500)
 
+    def _check_origin(self):
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin:
+            return
+        host = (self.headers.get("X-Forwarded-Host") or self.headers.get("Host") or "").strip().split(",")[0].strip().lower()
+        try:
+            o_host = (urlparse(origin).netloc or "").lower()
+        except Exception:
+            o_host = ""
+        if not o_host or (host and o_host != host):
+            raise ApiError(403, "跨站请求被拒绝")
+
     def client_ip(self):
+        if getattr(self.server, "trust_proxy", False):
+            xff = (self.headers.get("X-Forwarded-For") or "").strip()
+            if xff:
+                return xff.split(",")[0].strip()[:64]
+            xri = (self.headers.get("X-Real-IP") or "").strip()
+            if xri:
+                return xri[:64]
         return self.client_address[0] if self.client_address else ""
 
     def route(self, method, path):
         store = self.store
-        STORE_REF["store"] = store
         query = urllib.parse.parse_qs(urlparse(self.path).query)
         if method == "GET" and path == "/api/health":
             return {"ok": True, "time": now_iso(), "store": store.name}
+
+        # ---- AI 增强解析（服务端代理，隐藏密钥并按账号限额） ----
+        if method == "GET" and path == "/api/ai/status":
+            cfg = ai_proxy_config()
+            if not cfg["enabled"]:
+                return {"ok": True, "enabled": False, "dailyLimit": cfg["daily_limit"], "used": 0, "left": 0}
+            user = self.require_user()
+            info = ai_usage_info(user["username"], cfg["daily_limit"])
+            return {"ok": True, "enabled": True, "dailyLimit": info["dailyLimit"],
+                    "used": info["used"], "left": info["left"]}
+
+        if method == "POST" and path == "/api/ai/explain":
+            user = self.require_user()
+            cfg = ai_proxy_config()
+            if not cfg["enabled"]:
+                raise ApiError(503, "公共 AI 通道未配置，请在「我的」填写自己的 API")
+            body = self.read_json()
+            prompt = str(body.get("prompt") or "").strip()
+            if not prompt or len(prompt) > 4000:
+                raise ApiError(400, "请求内容不正确")
+            allowed, _used = ai_usage_consume(user["username"], cfg["daily_limit"])
+            if not allowed:
+                raise ApiError(429, "今日 AI 解析体验额度已用完")
+            day = datetime.now(TZ).date().isoformat()
+            payload = json.dumps({
+                "model": cfg["model"],
+                "stream": True,
+                "temperature": 0.3,
+                "messages": [
+                    {"role": "system", "content": "你是临床医学考试辅导老师，回答准确、简洁、只说中文。"},
+                    {"role": "user", "content": prompt},
+                ],
+            }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            req = urllib.request.Request(
+                cfg["endpoint"] + "/chat/completions",
+                data=payload,
+                headers={
+                    "Content-Type": "application/json",
+                    "Authorization": "Bearer " + cfg["key"],
+                    "Accept": "text/event-stream",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=60) as upstream:
+                    self.send_response(200)
+                    self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+                    self.send_header("Cache-Control", "no-store")
+                    self.send_header("X-Accel-Buffering", "no")
+                    self.end_headers()
+                    got_data = False
+                    while True:
+                        chunk = upstream.read(1024)
+                        if not chunk:
+                            break
+                        got_data = True
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                    if not got_data:
+                        ai_usage_refund(user["username"], day)
+                return None
+            except (BrokenPipeError, ConnectionResetError):
+                return None
+            except Exception:
+                ai_usage_refund(user["username"], day)
+                raise ApiError(502, "AI 服务暂时不可用，请稍后重试")
 
         # ---- 用户认证 ----
         # 注意：Meoo 网关会拦截所有 /api/auth* 路径（返回 500），故用户认证接口放在 /api/user/* 下。
@@ -1147,12 +1338,14 @@ class AppHandler(SimpleHTTPRequestHandler):
             self.require_admin()
             # 统计要全量扫一遍用户状态，加短暂缓存，避免每次刷新都重算
             now = time.time()
-            cached = _STATS_CACHE.get("data")
-            if cached and now - float(_STATS_CACHE.get("at") or 0) <= STATS_TTL:
-                return cached
+            with _CACHE_MUTEX:
+                cached = _STATS_CACHE.get("data")
+                if cached and now - float(_STATS_CACHE.get("at") or 0) <= STATS_TTL:
+                    return cached
             data = compute_admin_stats(store.list_users(), store.list_states())
-            _STATS_CACHE["at"] = now
-            _STATS_CACHE["data"] = data
+            with _CACHE_MUTEX:
+                _STATS_CACHE["at"] = now
+                _STATS_CACHE["data"] = data
             return data
 
         if method == "GET" and path == "/api/admin/users":
@@ -1160,9 +1353,6 @@ class AppHandler(SimpleHTTPRequestHandler):
             users = list_admin_users(store.list_users(), store.list_states(),
                                      disabled_usernames(store))
             users = search_users(users, (query.get("q") or [""])[0])
-            now_ts = int(time.time())
-            for u in users:
-                u["sessions"] = count_sessions(store, "user", u["username"], now_ts)
             total = len(users)
             try:
                 page = max(1, int((query.get("page") or ["1"])[0]))
@@ -1172,8 +1362,20 @@ class AppHandler(SimpleHTTPRequestHandler):
                 size = min(200, max(10, int((query.get("size") or ["50"])[0])))
             except Exception:
                 size = 50
+            page_users = users[(page - 1) * size: page * size]
+            now_ts = int(time.time())
+            sess_counts = {}
+            try:
+                for sr in store.list_sessions_all("user", now_ts):
+                    uname = sr.get("username") or ""
+                    if uname:
+                        sess_counts[uname] = sess_counts.get(uname, 0) + 1
+            except Exception:
+                traceback.print_exc()
+            for u in page_users:
+                u["sessions"] = sess_counts.get(u["username"], 0)
             return {"ok": True, "total": total, "page": page, "size": size,
-                    "users": users[(page - 1) * size: page * size]}
+                    "users": page_users}
 
         if method == "GET" and path == "/api/admin/audit":
             self.require_admin()
@@ -1233,11 +1435,12 @@ class AppHandler(SimpleHTTPRequestHandler):
             if len(items) > 5000:
                 raise ApiError(400, "单次最多导入 5000 个账号")
             # 先全量校验（账号格式 / 密码长度 / 重复 / 已存在），一行都不写，避免失败时只写了一半
-            ready, skipped, invalid = prepare_items(items)
+            ready, skipped, invalid = prepare_items(items, store)
             if not ready:
-                return {"ok": False, "committed": True, "added": [], "skipped": skipped, "invalid": invalid,
-                        "summary": {"added": 0, "skipped": len(skipped), "invalid": len(invalid)},
-                        "message": "没有可导入的有效行，未写入任何账号"}
+                self.send_json({"ok": False, "committed": False, "added": [], "skipped": skipped, "invalid": invalid,
+                                "summary": {"added": 0, "skipped": len(skipped), "invalid": len(invalid)},
+                                "message": "没有可导入的有效行，未写入任何账号"}, 400)
+                return None
             created_at = now_iso()
             rows = [{"username": r["username"], "name": r["name"],
                      "password_hash": hash_password(r["password"])} for r in ready]
@@ -1349,6 +1552,7 @@ def main():
     server.store = store
     server.site_dir = site_dir
     server.cookie_secure = os.environ.get("ZYWKX_COOKIE_SECURE") == "1"
+    server.trust_proxy = os.environ.get("ZYWKX_TRUST_PROXY") == "1"
     detail = store.path if isinstance(store, SQLiteStore) else "Supabase PostgreSQL (REST)"
     print("自建服务已启动：http://%s:%d/  （存储：%s：%s）" % (args.host, args.port, store.name, detail), file=sys.stderr)
     try:

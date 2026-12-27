@@ -21,7 +21,7 @@ if not _m or _m.group(1) != VERSION:
 _readme = os.path.join(BASE, "README.md")
 if os.path.exists(_readme):
     _r = open(_readme, encoding="utf-8").read()
-    _r2 = re.sub(r"当前版本 \*\*v[0-9.]+\*\*", "当前版本 **v%s**" % VERSION, _r)
+    _r2 = re.sub(r"((?:当前)?版本\s*)\*\*v[0-9.]+\*\*", r"\1**v%s**" % VERSION, _r)
     if _r2 != _r:
         open(_readme, "w", encoding="utf-8").write(_r2)
 
@@ -324,10 +324,15 @@ demo_html = html.replace("</head>", '<script>window.__DEMO__=true;</script>\n</h
 open(os.path.join(docs_dir, "index.html"), "w", encoding="utf-8").write(demo_html)
 open(os.path.join(docs_dir, ".nojekyll"), "w", encoding="utf-8").write("")
 
-# 各题库数据文件（懒加载）
+# 各题库数据文件（懒加载），先清理已废弃的旧题库文件
+_valid_bank_files = {_b["id"] + ".json" for _b in banks_out}
 for _d in (site_dir, docs_dir):
     _bd = os.path.join(_d, "banks")
     os.makedirs(_bd, exist_ok=True)
+    for _fn in os.listdir(_bd):
+        if _fn.endswith(".json") and _fn not in _valid_bank_files:
+            os.remove(os.path.join(_bd, _fn))
+            print("removed stale bank file:", os.path.join(_bd, _fn))
     for _b in banks_out:
         _p = os.path.join(_bd, _b["id"] + ".json")
         open(_p, "w", encoding="utf-8").write(
@@ -339,8 +344,14 @@ _ver = re.search(r'var VER = "([^"]+)"', tpl)
 APP_VER = _ver.group(1) if _ver else "1.0"
 pwa_src = os.path.join(ROOT, "pwa")
 PWA_FILES = ["manifest.json", "sw.js", "icon-192.png", "icon-512.png"]
-SC = os.environ.get("ZYwkx_SHARE", "")   # 自建分支：不再默认带平台 sharecode
+SC = os.environ.get("ZYWKX_SHARE") or os.environ.get("ZYwkx_SHARE") or ""   # 兼容旧拼写
 for _d in (site_dir, docs_dir):
+    _is_docs = (_d == docs_dir)
+    _admin_precache = "" if _is_docs else (
+        '  "./admin.html" + QS,\n'
+        '  "./admin-icon-192.png" + QS,\n'
+        '  "./admin-manifest.json" + QS,'
+    )
     for _fn in PWA_FILES:
         _src = os.path.join(pwa_src, _fn)
         if not os.path.exists(_src):
@@ -350,7 +361,9 @@ for _d in (site_dir, docs_dir):
             _txt = open(_src, encoding="utf-8").read().replace("__Q__", _qs)
             open(os.path.join(_d, _fn), "w", encoding="utf-8").write(_txt)
         elif _fn.endswith(".js"):
-            _txt = open(_src, encoding="utf-8").read().replace("__VER__", APP_VER)
+            _txt = (open(_src, encoding="utf-8").read()
+                    .replace("__VER__", APP_VER)
+                    .replace("  /*__ADMIN_PRECACHE__*/", _admin_precache))
             open(os.path.join(_d, _fn), "w", encoding="utf-8").write(_txt)
         else:
             shutil.copyfile(_src, os.path.join(_d, _fn))

@@ -9,6 +9,7 @@ import http.server
 import html as html_mod
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -74,7 +75,10 @@ def main():
                              errors="replace", timeout=90).stdout or ""
     except subprocess.TimeoutExpired:
         out = ""
-    srv.shutdown()
+    finally:
+        srv.shutdown()
+        srv.server_close()
+        shutil.rmtree(prof, ignore_errors=True)
 
     m = re.search(r"<title>([^<]*)</title>", out)
     title = m.group(1) if m else "(no title)"

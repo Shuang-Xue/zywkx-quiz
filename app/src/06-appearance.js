@@ -54,11 +54,6 @@ function clearMistakes(){
 }
 function restart(){
   if(!confirm("重新开始一轮？本轮进度与正确率会清零，错题本保留。")) return;
-  var kept = st.mistakes, keptTotals = st.totals;
-  st = freshState();
-  st.mistakes = kept || {};
-  if(keptTotals) st.totals = keptTotals;
-  save();
-  serveNext();
+  newRound(true);
 }
 

@@ -70,6 +70,10 @@ function renderStats(){
 }
 function questionHTML(){
   var q = byId.get(st.cur);
+  if(!q){
+    st.cur = null;
+    return endHTML();
+  }
   var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
   var meta = "";
   if(st.review){

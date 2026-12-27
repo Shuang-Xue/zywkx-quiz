@@ -4,16 +4,21 @@
 
 面向的是「考前一个月、手机上随时练几题」的场景，所以整体是**零依赖单文件网页**：不需要装任何东西，一个 HTML 双击就能跑。
 
-> 当前分支 **backup-selfhost**（自建服务备用方案）· 版本 **v3.1.0** · 改动见 [CHANGELOG.md](CHANGELOG.md)
+> 当前分支 **main**（默认自建 / Meoo 全栈版，演示站走 `docs/` 纯本地模式）· 版本 **v3.6.1** · 改动见 [CHANGELOG.md](CHANGELOG.md) · 多模型协作进度见 [处理日志.md](处理日志.md)
 
-本分支**不依赖 WorkBuddy SDK / 云服务**：登录改为管理员发放的「账号 + 密码」，进度存在自建 SQLite，管理员后台可批量导入账号与零散新增用户。
+本项目**不依赖 WorkBuddy SDK**：登录为管理员发放的「账号 + 密码」，进度存在 SQLite（本地 / VPS）或 Meoo Cloud PostgreSQL（Supabase），管理后台可批量导入账号与零散新增用户。
 
 ### 自建账号密码版（当前分支）
 
 ```bash
-python app/build.py                 # 生成 site/（含 index.html 与 admin.html）
+python app/build.py                 # 生成 site/（含 index.html 与 admin.html）与 docs/
 python server.py --host 0.0.0.0 --port 8080 --db data/app.db
 ```
+
+- 环境变量（均可选）：
+  - `ZYWKX_COOKIE_SECURE=1`：HTTPS 反向代理下启用 `Secure` Cookie
+  - `ZYWKX_TRUST_PROXY=1`：挂在 Nginx / 反向代理后启用，使登录失败限速按真实客户端 IP 生效
+  - `ZYWKX_AI_ENDPOINT` / `ZYWKX_AI_KEY` / `ZYWKX_AI_MODEL` / `ZYWKX_AI_DAILY_LIMIT`：启用服务端代理的公共 AI 体验通道（密钥不进入前端代码；未设置时前端仅开放「自备 API」）
 
 - 依赖：仅 Python 3.8+ 标准库（`sqlite3`、`http.server`），不需要安装第三方包
 - 首次启动生成管理员账号：**不再有固定默认密码**——服务端自动生成一次性随机密码，只在启动日志里打印一次（账号名可用 `ZYWKX_ADMIN_USER` 覆盖，密码可用 `ZYWKX_ADMIN_PASS` 指定；`admin123` 这类弱默认值会被拒绝并改回随机密码）。首次登录会强制改密，改密后其他设备的管理员会话立即失效
@@ -107,11 +112,10 @@ python server.py --host 0.0.0.0 --port 8080 --db data/app.db
 
 判断题页面的解析下方有「✨ AI 增强解析」按钮，按需生成更细的解析（流式输出）。
 
-- **未填写自己的 API**：自动使用内置公共体验通道，每人每天最多生成 **10 题**
-  （同一题重复点「重新生成」也计 1 次；生成失败不扣次数）。额度用尽会弹窗提示，
-  并可一键跳到「我的」填写自己的 API。公共通道的接入信息对用户隐藏（界面与报错均不展示）。
+- **未填写自己的 API**：若服务端已配置 `ZYWKX_AI_ENDPOINT` / `ZYWKX_AI_KEY` / `ZYWKX_AI_MODEL`，前端通过同源 `POST /api/ai/explain` 走**服务端代理**（密钥不下发浏览器），按账号每日限额（默认 **10 次**，由 `ZYWKX_AI_DAILY_LIMIT` 配置，生成失败退还）；未配置时前端自动隐藏公共通道，仅开放自备 API。
 - **填写自己的 API**：在「我的 → AI 增强解析」填 OpenAI 兼容端点、API Key 与模型后，改用自备 API，
   不限次数、不占体验额度。
+- **历史说明**：v3.6.0 及更早版本曾将默认通道凭据 Base64 内置在前端，v3.6.1 已彻底移除；请勿在任何前端源码中再写入密钥。
 - **兑换码**：在「我的 → 兑换码」输入。各码规则在 `AI_REDEEM_CODES` 表中按码配置（`limit` 当日额度上限、
   `weekdays` 可用星期、`cooldown` 冷却毫秒；按码记录兑换时间，互不影响）。预设 `kfcv50`：
   仅限周四使用，当日 AI 解析上限提升至 **50 题**，使用后 24 小时冷却，总次数不限。

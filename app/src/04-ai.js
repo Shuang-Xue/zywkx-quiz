@@ -1,15 +1,9 @@
 /* ---------- AI 增强解析（自带 OpenAI 兼容 API） ---------- */
 var AI_CFG_KEY = "zywkx_ai_cfg";
-/* 公共体验通道：未导入自己 API 的用户使用；接入信息对用户隐藏（界面/报错均不展示） */
-var AI_DEFAULT = (function(){
-  function d(s){ try{ return atob(s); }catch(e){ return ""; } }
-  return {
-    endpoint: d("aHR0cHM6Ly9hcGkuYWduZXMtYWkuY24vdjE="),
-    key: d("c2stTzVvc1R5TldBNFRCWlNpM0E0Y3UybldPa1ZOMUU2eEdLUVp5NjMwMFFIQ3dxQlcz"),
-    model: d("YWduZXMtMy4wLWZsYXNo")
-  };
-})();
-var AI_DAILY_FREE = 10;              // 公共体验通道：每人每天可生成的题数（重复生成也计 1 次）
+/* 公共体验通道：密钥与端点仅保存在服务端环境变量（ZYWKX_AI_*），前端不再内嵌任何凭据 */
+var AI_DEFAULT = { proxy: true, available: false };
+var AI_SERVER_QUOTA = null;          // 服务端返回的当日额度 { enabled, dailyLimit, used, left }
+var AI_DAILY_FREE = 10;              // 前端本地显示默认值；实际限额以服务端为准
 /* 兑换码规则表：每个码各自配置（以后新增兑换码只需在这里加一条，互不影响）
  *   limit    : 兑换当日 AI 解析额度上限提升到多少题
  *   weekdays : 仅这些星期可用（0=周日 … 6=周六；不填 / 空数组 = 不限）
@@ -206,8 +200,30 @@ function aiUsingOwn(){
   return !!(c.endpoint && c.key && c.model);
 }
 function aiReady(){
-  if(OFFLINE) return aiUsingOwn();   // 离线版仅支持自备 API，不内置公共通道
-  return aiUsingOwn() || !!(AI_DEFAULT && AI_DEFAULT.endpoint && AI_DEFAULT.key && AI_DEFAULT.model);
+  if(aiUsingOwn()) return true;
+  if(OFFLINE || DEMO) return false;   // 离线版与纯静态演示版不含公共 AI 代理
+  return !!(AI_DEFAULT && AI_DEFAULT.available);
+}
+async function refreshAiStatus(){
+  if(OFFLINE || DEMO || !currentUser || currentUser.id === "offline" || currentUser.id === "demo"){
+    AI_DEFAULT.available = false;
+    AI_SERVER_QUOTA = null;
+    return false;
+  }
+  try{
+    var r = await apiReq("GET", "/api/ai/status");
+    AI_DEFAULT.available = !!(r && r.enabled);
+    AI_SERVER_QUOTA = (r && r.enabled) ? {
+      dailyLimit: Number(r.dailyLimit) || AI_DAILY_FREE,
+      used: Math.max(0, Number(r.used) || 0),
+      left: Math.max(0, Number(r.left) || 0)
+    } : null;
+    return AI_DEFAULT.available;
+  }catch(e){
+    AI_DEFAULT.available = false;
+    AI_SERVER_QUOTA = null;
+    return false;
+  }
 }
 function unescapeEx(s){
   return String(s).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"');
@@ -227,25 +243,7 @@ function buildAiPrompt(q){
     + "4. 最后给一句易错点或记忆提示；\n"
     + "5. 全文 200 至 350 字，纯中文，不使用 Markdown 符号与小标题。";
 }
-async function streamAI(cfg, q, out){
-  var res = await fetch(cfg.endpoint + "/chat/completions", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.key },
-    body: JSON.stringify({
-      model: cfg.model,
-      stream: true,
-      temperature: 0.3,
-      messages: [
-        { role: "system", content: "你是临床医学考试辅导老师，回答准确、简洁、只说中文。" },
-        { role: "user", content: buildAiPrompt(q) }
-      ]
-    })
-  });
-  if(!res.ok){
-    var msg = "";
-    try{ msg = (await res.text()).slice(0, 90); }catch(e){}
-    throw new Error("HTTP " + res.status + (msg ? "：" + msg : ""));
-  }
+async function readSSEStream(res, out){
   var reader = res.body.getReader();
   var dec = new TextDecoder();
   var buf = "", text = "";
@@ -272,6 +270,47 @@ async function streamAI(cfg, q, out){
   if(!text) out.textContent = "（模型没有返回内容，请检查模型名与端点）";
   return text;
 }
+async function streamAI(cfg, q, out){
+  var res = await fetch(cfg.endpoint + "/chat/completions", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.key },
+    body: JSON.stringify({
+      model: cfg.model,
+      stream: true,
+      temperature: 0.3,
+      messages: [
+        { role: "system", content: "你是临床医学考试辅导老师，回答准确、简洁、只说中文。" },
+        { role: "user", content: buildAiPrompt(q) }
+      ]
+    })
+  });
+  if(!res.ok){
+    var msg = "";
+    try{ msg = (await res.text()).slice(0, 90); }catch(e){}
+    throw new Error("HTTP " + res.status + (msg ? "：" + msg : ""));
+  }
+  return readSSEStream(res, out);
+}
+async function streamAIProxy(q, out){
+  var res = await fetch("/api/ai/explain", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      bank: st.activeBank,
+      qid: q.id,
+      prompt: buildAiPrompt(q)
+    })
+  });
+  if(!res.ok){
+    var data = null;
+    try{ data = await res.json(); }catch(e){}
+    var err = new Error((data && (data.message || data.error)) || ("HTTP " + res.status));
+    err.status = res.status;
+    throw err;
+  }
+  return readSSEStream(res, out);
+}
 async function runAI(q, regen){
   if(!q) return;
   var out = document.getElementById("aiOut");
@@ -290,36 +329,30 @@ async function runAI(q, regen){
       return;
     }
   }
-  var charged = "";
-  if(!useOwn){
-    var qi = aiQuotaInfo();
-    if(qi.used >= qi.limit && qi.bonus <= 0){ openQuotaModal(); return; }
-    charged = aiQuotaConsume();     // "daily" 当日额度 / "bonus" 额外解析机会
-    if(!charged){ openQuotaModal(); return; }
-    save();
-  }
   out.hidden = false;
   out.textContent = "正在生成…";
   btn.disabled = true; btn.textContent = "生成中…";
   try{
-    var cfg = useOwn ? aiCfg() : AI_DEFAULT;
-    var text = await streamAI(cfg, q, out);
+    var text = useOwn ? await streamAI(aiCfg(), q, out) : await streamAIProxy(q, out);
     if(!text) throw new Error("EMPTY_REPLY");
     aiCache[ck] = text;
     aiOutSet(ck, text);
-    if(charged){
-      var q2 = aiQuotaInfo();
-      toast(charged === "bonus" ? ("已使用 1 次额外解析机会，剩余 " + q2.bonus + " 次")
-                                : ("今日 AI 解析：已用 " + q2.used + " / " + q2.limit + " 题"));
+    if(!useOwn){
+      refreshAiStatus();
+      toast("已生成 AI 解析");
     }
   }catch(e){
-    if(charged){ aiQuotaRefund(charged); save(); }
+    if(!useOwn && e && e.status === 429){
+      openQuotaModal();
+    }
     var detail;
     if(useOwn){
       var raw = (e && e.message === "EMPTY_REPLY")
         ? "模型没有返回内容，请检查模型名与端点"
         : esc(e && e.message ? e.message : "网络或跨域问题");
       detail = "生成失败：" + raw + '<br>常见原因：端点不支持浏览器跨域、Key 无效、模型名不对。';
+    }else if(e && e.status === 429){
+      detail = "今天的 AI 解析体验额度已用完，也可在「我的」填写自己的 API。";
     }else{
       detail = "生成失败，请稍后重试；生成失败不扣次数。也可在「我的」填写自己的 API。";
     }
