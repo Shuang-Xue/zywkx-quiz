@@ -334,11 +334,15 @@ function scheduleRetry(){
 function applyRemoteState(remote){
   applyingRemote = true;
   st = normalizeState(remote);
-  save();
+  // 拉回来的状态要保留云端时间戳：走 save() 会把它改成 now，本地时间就永久领先云端
+  var remoteAt = Number(remote && remote.updatedAt) || 0;
+  if(remoteAt) st.updatedAt = remoteAt;
+  try{ persistLocal(); }catch(e){}
   applyingRemote = false;
   render();
   setSync("saved");
   lastSyncAt = Number(st.updatedAt) || 0;
+  try{ console.log("[sync] 已采用云端进度 rev=" + (Number(st.rev) || 0) + " updatedAt=" + lastSyncAt); }catch(e){}
 }
 function schedulePush(){
   if(!canSync() || applyingRemote) return;

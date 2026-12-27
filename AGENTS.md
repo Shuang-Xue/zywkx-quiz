@@ -22,7 +22,7 @@
 | `app/admin_template.html` | 管理后台模板（占位 `/*__QIDX__*/` `/*__BANKS__*/`） |
 | `app/build.py` | 构建脚本：题库 → `site/`、`site/admin.html`、`site/banks/*.json`、PWA 资源、`docs/` |
 | `app/build_offline.py` | 生成离线单文件版 `offline/中医外科学-抽题练习-离线版.html` |
-| `app/notice.json` + `app/VERSION` | 版本号（当前 3.8.1）与更新公告（`version` 必须等于 `VERSION`） |
+| `app/notice.json` + `app/VERSION` | 版本号（当前 3.8.2）与更新公告（`version` 必须等于 `VERSION`） |
 | `app/pwa/` | `manifest.json`、`sw.js`（学生端）、`admin-manifest.json`（管理端）、图标 |
 | `server.py` | 后端：静态托管 `site/` + 全部 API + 双存储（SQLite / Supabase） |
 | `banks/` `explain/` | 题库源数据与解析（由脚本生成，不要手改 JSON） |
@@ -98,6 +98,12 @@ git push origin $NEW:refs/heads/backup-selfhost   # 35124e9..26ebb26，快进
   - **已背过标记**存 `state.banks.<id>.memoDone`（题号 → 时间戳），在 `BANK_FIELDS`、`freshBankState()`、`normalizeBank()` 三处都要登记，否则换设备会丢；`resetBankProgress()` 与收藏一样保留它（背题标记不属于练习进度）。`toggleMemoDone()` 只写 `memoDone`，`memoDoneNext()` 在「只看未背过」开着且刚标记时自动 `memoGo(1)`。
   - **只看未背过**是 `settings.memoOnlyNew`（随账号同步），筛选写在 `memoList()` 里：`memoList(true)` 取全量、默认按筛选返回；全部背过时自动不筛，避免空列表。`memoOpen()` 判定的是「当前 `memoId` 不在筛选结果里才重置」，不能用 `byId.has()`。自检 22 组用例覆盖标记/筛选/取消。
 - **非本库题目标注（v3.6.2）**：「中医外科学」题库源自中医综合题包，混入了妇科、儿科题（题干特征而非答案错误）。`app/build.py` 的 `OFF_TOPIC`（题库 id → `[(标签, 题干正则)]`）在构建期给命中题打 `q.off` 字段，前端 `offTag(q)`（`app/src/01-core.js`）渲染「可能非本库题目 · 妇科/儿科」。**只做提示**：不改题号、选项、答案、解析，不影响判分、统计、错题本。命中前先过 `OFF_TOPIC_EXCLUDE` 白名单（乳|疮|痈|脱发|下肢|斑|湿疹…），否则「产后乳痈」「剖宫产后股肿」「婴儿湿疹」等外科病案会被误标；正则用 `(?<!疼)痛经` 避免「疼痛经常」误命中。展示位 4 处：答题页、背题页、模拟考试、检索结果（检索用 `.stag` 样式）。自检含一条 `offTag` 断言。
+- **模拟考试（v3.8.2 起按账号 + 题库隔离）**：存档键是 `EXKEY_<账号>_<题库>`（`exKey()`），不再用全局 `zywkx_exam_v1`；`examSync()` 在进入模考页时校验卷子的 `bank` 与题号都在当前 `byId` 里，不匹配就作废（旧版会把 waike 的题号拿去查 neike_xt 的 `byId` 直接渲染报错）。`startExam()` 必须过滤 `q.fimg`（缺图题进卷等于必错）。未交卷卷子只在 `pagehide` 交卷/退出时落盘，别在每答一题都写 localStorage；交卷结果保留在存档里，刷新还能看到。
+- **导出类 HTML 必须自带样式**：`exportMistakes()` / `exportMarks()` 生成的是独立 HTML，不继承页面 `:root`，CSS 里不能写 `var(--card)` / `var(--ink)` / `var(--green)` / `var(--danger)` / `var(--gold)` / `var(--sunk-2)`（旧版错题本导出因此样式全丢），一律写死等价色值；标题、`<h1>`、页脚、文件名跟 `BANK_MAP[st.activeBank].name` 走，不要写死「中医外科学」。
+- **只练这题（`[data-retry]`）**：`#view` 上的一次性事件委托（`dataset.retryBound`）必须同时被 `bindMarks()` 和 `bindWrong()` 调用，只写在 `bindWrong()` 会让收藏夹里展开的按钮点不动。回调统一传 `reviewOne(id, "single")`。
+- **回看态键盘前进**：已判分且 `histFwd.length > 0` 时，Enter / N 必须先 `goForward()` 回放缓存，与「下一题 →」按钮一致；`applySnap()` 只 `persistLocal()`，不能 `save()`（否则看历史快照也会推云端）。
+- **采用云端进度**：`applyRemoteState()` 要保留云端 `updatedAt` 并只写本机，不能走 `save()`（会用 `Date.now()` 覆盖，导致本地时间永久领先）。
+- **赞助弹窗**：`maybeShowSponsor()` 必须先读 `sponsorFlagKey()` 的本机记录再决定弹不弹，只有内存变量 `_sponsorShown` 时刷新页面会重复弹。
 - **AI 增强解析（v3.8.1 起，前端零凭据）**：`app/src/04-ai.js` 的 `AI_DEFAULT` 只剩 `{ proxy: true, available: false }`，**禁止再往前端写端点/Key/模型**（旧版 base64 内嵌的 Key 已进过公开仓库，必须吊销）。公共通道由 `server.py` 代理：`GET /api/ai/status`（可用性 + 当日额度）、`POST /api/ai/explain`（SSE 转发上游）；端点/密钥/模型/限额只读环境变量 `ZYWKX_AI_ENDPOINT` / `ZYWKX_AI_KEY` / `ZYWKX_AI_MODEL` / `ZYWKX_AI_DAILY_LIMIT`（默认 10），任一缺失即通道未开启（前端显示「未配置」，不报错）。额度在服务端按 `(日期, 账号)` 记账（`_AI_USAGE` + `_AI_MUTEX`，进程内、重启清零，空返回/连接失败退还），客户端只在收到 429 时弹额度用完。登录后 `refreshAiStatus()` 拉真实额度，「我的」优先显示 `AI_SERVER_QUOTA`。兑换码加成仍存 `st.ai`，随账号同步。自检里查密钥泄漏的断言字符串会被一起打包进页面，必须拼接后再 `indexOf`（如 `["c2","st"].join("")`），否则断言自己匹配自己、必然误报。兑换码规则在 `app/src/04-ai.js` 的 `AI_REDEEM_CODES`：`kfcv50`（仅周四、当日上限 50、24h 冷却）、`哦鲸鲸`（每人一次，50% 得 10 次）。新增兑换码只加规则表，界面不写通用兑换码说明。
 - **手柄控制（`app/src/05-client.js`）**：手柄光标是 `.opt.pad`（accent 圆环 + 字母红底），和「已选」的 `.opt.sel` 是两套类，别混。`padHighlight()` 必须同时满足「`gamepadEnabled()` 为真 + `firstPad()` 有已连接手柄」才画光标，否则只负责清掉残留 `.pad`——历史 bug：开关开着但没连手柄时，`render()` 末尾的 `padHighlight()` 会按 `padSel=0` 把 A 选项一直画成高亮。自检里 18 项覆盖这个回归。
 - **离线单文件版**：`offline/…离线版.html` 内嵌 5032 题，无登录/无云同步，保留自备 API 的 AI 解析；报错/反馈改为邮件联系 `dongzirui62@gszy.edu.cn`。

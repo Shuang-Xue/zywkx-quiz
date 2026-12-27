@@ -90,6 +90,18 @@ function bindMarks(){
       d.insertAdjacentHTML("beforeend", witemBody(Number(d.dataset.id)));
     });
   });
+  // 只练这题：收藏夹里的 [data-retry] 也要能点（原来这个委托只在 bindWrong 里，
+  // 登录后直接进收藏夹展开题目时按钮没反应）。标记放在 #view 上，两个页面共用一次绑定。
+  var view = document.getElementById("view");
+  if(view && !view.dataset.retryBound){
+    view.dataset.retryBound = "1";
+    view.addEventListener("click", function(e){
+      var b = e.target.closest ? e.target.closest("[data-retry]") : null;
+      if(!b || !b.dataset.retry) return;
+      try{ console.log("[marks] 只练这题 id=" + b.dataset.retry); }catch(err){}
+      reviewOne(Number(b.dataset.retry), "single");
+    });
+  }
 }
 function startMarked(){
   var ids = allMarkIds();

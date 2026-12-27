@@ -78,6 +78,10 @@ function exportMistakes(){
     return (qa ? qa.no : 0) - (qb ? qb.no : 0);
   });
   var name = (st.nickname || "同学");
+  // 导出的独立 HTML 不继承页面 :root 变量，标题与文件名要跟当前题库走
+  var bk = BANK_MAP[st.activeBank] || {};
+  var bankName = bk.name || "题库";
+  try{ console.log("[export] 错题本 bank=" + st.activeBank + " 题数=" + ids.length); }catch(e){}
   var body = ids.map(function(id, i){
     var q = byId.get(id), m = st.mistakes[id] || {};
     var opts = q.options.map(function(o, k){
@@ -99,41 +103,41 @@ function exportMistakes(){
   }).join("");
 
   var doc = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-    + '<title>中医外科学 · 错题本 ' + todayKey() + '</title>'
+    + '<title>' + esc(bankName) + ' · 错题本 ' + todayKey() + '</title>'
     + '<style>'
-    + '*{box-sizing:border-box}body{margin:0;padding:34px 30px 60px;background:var(--card);color:#241f19;'
+    + '*{box-sizing:border-box}body{margin:0;padding:34px 30px 60px;background:#fff;color:#241f19;'
     + 'font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.75;font-size:14px}'
     + 'header{border-bottom:2px solid #b23a2e;padding-bottom:14px;margin-bottom:22px}'
     + 'h1{font-family:"Songti SC",serif;font-size:23px;margin:0 0 8px;letter-spacing:.04em}'
-    + '.meta{font-size:12px;color:var(--ink3);line-height:1.9}'
+    + '.meta{font-size:12px;color:#918878;line-height:1.9}'
     + 'section{border-bottom:1px dashed #ddd5c6;padding:14px 0 18px;page-break-inside:avoid}'
-    + 'h3{font-size:14px;margin:0 0 8px;color:var(--ink2);font-weight:600}'
+    + 'h3{font-size:14px;margin:0 0 8px;color:#5d5548;font-weight:600}'
     + 'h3 .idx{display:inline-block;min-width:22px;height:22px;line-height:22px;text-align:center;'
     + 'background:#b23a2e;color:#fff;border-radius:50%;font-size:11.5px;margin-right:8px}'
-    + 'h3 em{font-style:normal;font-size:11px;color:var(--gold);background:#faf6ec;border-radius:4px;padding:1px 6px;margin-left:6px}'
+    + 'h3 em{font-style:normal;font-size:11px;color:#a8823f;background:#faf6ec;border-radius:4px;padding:1px 6px;margin-left:6px}'
     + '.stem{margin:0 0 9px;font-size:14.5px}'
     + '.opts{list-style:none;margin:0 0 9px;padding:0}'
-    + '.opts li{padding:2px 0;font-size:13.5px;color:var(--ink)}'
+    + '.opts li{padding:2px 0;font-size:13.5px;color:#3a332b}'
     + '.opts li b{font-weight:600;margin-right:3px}'
-    + '.opts li.ok{color:var(--green);font-weight:600}'
-    + '.opts li.no{color:var(--danger);text-decoration:line-through;text-decoration-thickness:1px}'
+    + '.opts li.ok{color:#2f6b5a;font-weight:600}'
+    + '.opts li.no{color:#b23a2e;text-decoration:line-through;text-decoration-thickness:1px}'
     + '.opts li.dim{color:#7a7263}'
     + '.ans{margin:0 0 6px;font-size:13px}'
-    + '.ans .bad{color:var(--danger);margin-right:20px}'
-    + '.ans .good{color:var(--green);font-weight:600}'
-    + '.ex{margin:6px 0 0;background:var(--sunk-2);border-left:3px solid #c9b990;padding:8px 12px;'
-    + 'font-size:12.8px;color:var(--ink2);line-height:1.8}'
-    + '.ex b{display:block;font-size:10.5px;letter-spacing:.16em;color:var(--gold);margin-bottom:2px;font-weight:500}'
-    + 'footer{margin-top:26px;font-size:11px;color:var(--ink-4);text-align:center}'
+    + '.ans .bad{color:#b23a2e;margin-right:20px}'
+    + '.ans .good{color:#2f6b5a;font-weight:600}'
+    + '.ex{margin:6px 0 0;background:#faf6ec;border-left:3px solid #c9b990;padding:8px 12px;'
+    + 'font-size:12.8px;color:#5d5548;line-height:1.8}'
+    + '.ex b{display:block;font-size:10.5px;letter-spacing:.16em;color:#a8823f;margin-bottom:2px;font-weight:500}'
+    + 'footer{margin-top:26px;font-size:11px;color:#a9a092;text-align:center}'
     + '@media print{body{padding:0 6mm}section{page-break-inside:avoid}h1{font-size:20px}}'
     + '</style></head><body>'
-    + '<header><h1>中医外科学 · 错题本</h1>'
+    + '<header><h1>' + esc(bankName) + ' · 错题本</h1>'
     + '<div class="meta">' + esc(name) + ' · 共 ' + ids.length + ' 题 · 导出于 ' + new Date().toLocaleString("zh-CN") + '</div></header>'
     + body
-    + '<footer>由「中医外科学 · 抽题练习」导出 · 建议用 Ctrl/⌘ + P 打印</footer>'
+    + '<footer>由「' + esc(bankName) + ' · 抽题练习」导出 · 建议用 Ctrl/⌘ + P 打印</footer>'
     + '</body></html>';
 
-  downloadText(doc, "中医外科学错题本-" + todayKey() + ".html", "text/html");
+  downloadText(doc, bankName + "错题本-" + todayKey() + ".html", "text/html");
   toast("已导出 " + ids.length + " 道错题");
 }
 

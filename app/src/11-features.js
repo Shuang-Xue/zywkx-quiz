@@ -91,8 +91,13 @@ function maybeShowSponsor(){
   var tk = todayKey();
   if(_sponsorShown === tk) return;
   if(sponsorTodayCount() <= SPONSOR_THRESHOLD) return;
+  // 本机当天已经弹过就不再弹：原来只写不读，刷新页面后会重复弹
+  try{
+    if(localStorage.getItem(sponsorFlagKey()) === "1"){ _sponsorShown = tk; return; }
+  }catch(e){}
   _sponsorShown = tk;
   try{ localStorage.setItem(sponsorFlagKey(), "1"); }catch(e){}
+  try{ console.log("[sponsor] 今日答题 " + sponsorTodayCount() + " 题，弹一次赞助窗口 key=" + sponsorFlagKey()); }catch(e){}
   openSponsor(true);
 }
 

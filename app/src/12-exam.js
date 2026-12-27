@@ -63,26 +63,61 @@ async function sendReport(){
 
 /* ---------- 模拟考试 ---------- */
 var EXKEY = "zywkx_exam_v1";
-var ex = (function(){
-  try{
-    var v = JSON.parse(localStorage.getItem(EXKEY) || "null");
-    if(!v || !Array.isArray(v.ids)) return null;
-    v.ids = v.ids.filter(function(id){ return byId.has(id); });
-    if(!v.ids.length) return null;
-    return v;
-  }catch(e){ return null; }
-})();
+// 模考存档按「账号 + 题库」隔离：换账号、换题库都不该看到别人的或别的库的卷子
+var ex = null, exLoaded = false, exKeyCached = "";
 var exTimer = null, exCount = 20, exDur = 20;
 
-function saveEx(){ try{ localStorage.setItem(EXKEY, JSON.stringify(ex)); }catch(e){} }
+function exKey(){
+  var uid = (currentUser && (currentUser.name || currentUser.id)) || "guest";
+  var bank = (st && st.activeBank) || "none";
+  return EXKEY + "_" + uid + "_" + bank;
+}
+// 卷子里的题号必须都在当前题库：题库一切换旧卷子就无法渲染（byId 取不到题）
+function examValid(){
+  if(!ex || !Array.isArray(ex.ids) || !ex.ids.length) return false;
+  if(String(ex.bank || "") !== String((st && st.activeBank) || "")) return false;
+  for(var i = 0; i < ex.ids.length; i++){ if(!byId.has(ex.ids[i])) return false; }
+  return true;
+}
+function loadEx(){
+  exLoaded = true;
+  ex = null;
+  try{
+    var v = JSON.parse(localStorage.getItem(exKey()) || "null");
+    if(v && Array.isArray(v.ids) && v.ids.length && !v.submitted) ex = v;
+  }catch(e){ ex = null; }
+  if(!examValid()) ex = null;
+}
+function examSync(){
+  var k = exKey();
+  if(k !== exKeyCached){ exKeyCached = k; exLoaded = false; ex = null; }
+  if(!exLoaded) loadEx();
+  if(ex && !examValid()){
+    // 题库已切换（或换号）：旧卷子作废，不清掉会拿旧题号去查当前 byId 直接报错
+    try{ console.warn("[exam] 卷子不属于当前题库 " + ((st && st.activeBank) || "") + "，已作废"); }catch(e){}
+    ex = null;
+  }
+}
+// 交卷结果也落盘（刷新后还能看到刚交的卷子）；每答一题不写，靠 pagehide 兜底
+function saveEx(){
+  try{
+    if(ex) localStorage.setItem(exKey(), JSON.stringify(ex));
+    else localStorage.removeItem(exKey());
+  }catch(e){}
+}
+window.addEventListener("pagehide", function(){
+  if(exLoaded && ex && !ex.submitted){ saveEx(); }
+});
 function exFmt(ms){
   if(ms < 0) ms = 0;
   var m = Math.floor(ms / 60000), s = Math.floor(ms % 60000 / 1000);
   return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
 }
 function startExam(count, dur){
-  var ids = shuffle(QS.map(function(q){ return q.id; })).slice(0, count);
-  ex = { ids: ids, answers: {}, start: Date.now(), end: Date.now() + dur * 60000, idx: 0, submitted: false, dur: dur };
+  // 缺图题不能进试卷（作答时看不到图，等于必错）
+  var ids = shuffle(QS.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; })).slice(0, count);
+  ex = { ids: ids, answers: {}, start: Date.now(), end: Date.now() + dur * 60000, idx: 0, submitted: false, dur: dur, bank: st.activeBank };
+  try{ console.log("[exam] 开始考试 bank=" + st.activeBank + " 题量=" + ids.length + " 时长=" + dur + "min key=" + exKey()); }catch(e){}
   saveEx();
   render();
 }
@@ -143,6 +178,7 @@ function submitExam(auto){
 }
 
 function examHTML(){
+  examSync();
   if(ex && ex.submitted) return examResultHTML();
   if(ex) return examRunHTML();
 
@@ -166,6 +202,12 @@ function examHTML(){
 
 function examRunHTML(){
   var q = byId.get(ex.ids[ex.idx]);
+  if(!q){
+    // 卷子里出现当前题库没有的题号（切库/换号遗留）：直接作废，别让渲染抛错白屏
+    try{ console.warn("[exam] 第 " + (ex.idx + 1) + " 题不在当前题库，卷子作废"); }catch(e){}
+    ex = null; saveEx();
+    return examHTML();
+  }
   var picked = ex.answers[q.id];
   var answered = Object.keys(ex.answers).length;
   var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
@@ -421,6 +463,8 @@ function runSelfTest(){
     ok(typeof renderUpdateNotice === "function" && typeof showUpdate === "function", "更新公告渲染函数存在");
     // 14) 赞助开发者弹窗：本日答题超过 100 题触发一次
     ok(typeof maybeShowSponsor === "function" && typeof openSponsor === "function" && SPONSOR_THRESHOLD === 100, "赞助弹窗阈值 100 题");
+    ok(typeof exKey === "function" && exKey().indexOf("zywkx_exam_v1_") === 0
+       && exKey().indexOf(String(st.activeBank)) > 0, "模考存档按账号与题库隔离");
     var _tk = todayKey();
     st.daily[_tk] = { practiced: 100, answered: 0, correct: 0, passed: 0 };
     _sponsorShown = "";

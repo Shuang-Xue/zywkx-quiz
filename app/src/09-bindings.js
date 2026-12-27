@@ -108,6 +108,13 @@ document.addEventListener("keydown", function(e){
     else if(k === "N"){ e.preventDefault(); pass(); }
     else if(e.key === "Enter"){ e.preventDefault(); submit(); }
   }else if(e.key === "Enter" || k === "N"){
+    // 回看态下还有回放缓存：与「下一题 →」按钮一致，先回放而不是直接跳新题
+    if(histFwd.length){
+      e.preventDefault();
+      try{ console.log("[hist] 键盘前进：回放缓存 " + histFwd.length + " 题"); }catch(err){}
+      goForward();
+      return;
+    }
     e.preventDefault(); serveNext();
   }
 });

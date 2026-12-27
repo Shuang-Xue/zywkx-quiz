@@ -246,7 +246,10 @@ function applySnap(sn){
   st.revealed = !!sn.revealed;
   st.passed = !!sn.passed;
   padSel = 0;
-  save(); render();
+  // 回看只是看历史快照、没有新进度：只写本机，别触发无意义的云端 PUT
+  try{ persistLocal(); }catch(e){}
+  try{ console.log("[hist] 回看快照 id=" + sn.id + " revealed=" + !!sn.revealed); }catch(e){}
+  render();
   if(padRAF) padHighlight();
 }
 /* 回看只读缓存里的快照：不改已练题数、正确率与错题本 */

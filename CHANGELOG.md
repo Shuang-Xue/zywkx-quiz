@@ -4,6 +4,28 @@
 
 ---
 
+## v3.8.2 — 2026-12-27
+
+修掉一批练习与模考链路上的体验问题，重点是错题本导出、模考串库和收藏夹按钮失效。
+
+### 修复
+
+- **错题本导出样式全丢**（`app/src/03-search.js`）：导出的独立 HTML 里引用了 `var(--card)` / `var(--ink)` / `var(--green)` / `var(--danger)` / `var(--gold)` / `var(--sunk-2)` 等页面变量，但导出文档没有 `:root` 定义，颜色与边框全部失效。改为在导出样式里写死等价色值；标题、`<h1>`、页脚与下载文件名改为跟随当前题库（`BANK_MAP[st.activeBank].name`），导出内科题不再显示「中医外科学」。
+- **模考存档跨库/跨账号串卷**（`app/src/12-exam.js`）：`EXKEY` 原来是全局单键，`ex` 在脚本加载时就读完，切题库后用旧题号查新题库的 `byId` 会拿到 `undefined` 直接渲染报错。改为 `EXKEY_<账号>_<题库>`；新增 `examSync()` 在进入模考页时校验卷子的 `bank` 与题号是否都在当前 `byId` 里，不匹配就作废并打 `[exam] …已作废` 日志；`examRunHTML()` 兜底也不再用未定义题渲染。
+- **模考试卷混入缺图题**：`startExam()` 现在与随机练习一致，过滤 `q.fimg`。
+- **收藏夹「只练这题」无响应**（`app/src/08-marks.js`）：`[data-retry]` 的点击委托原来只写在 `bindWrong()`，登录后直接进收藏夹展开题目点按钮没反应。改到 `bindMarks()` 里同样用 `#view` 委托一次（两个页面共用 `dataset.retryBound` 标记）。
+- **回看态键盘跳题**（`app/src/09-bindings.js`）：`histFwd.length > 0` 且已判分时，Enter / N 调 `serveNext()` 会跳过缓存里的后续题，改为与「下一题 →」按钮一致先 `goForward()`。
+- **回看触发云端推送**（`app/src/02-state.js`）：`applySnap()` 原来调 `save()`（含 `schedulePush()`），只看历史快照也会写云端。改为只 `persistLocal()`。
+- **采用云端进度后本地时间永久领先**（`app/src/10-cloud.js`）：`applyRemoteState()` 走 `save()` 会把 `updatedAt` 改成 `Date.now()`，再读它当 `lastSyncAt`。改为保留云端的 `updatedAt` 并只写本机。
+- **赞助弹窗刷新重复弹**（`app/src/11-features.js`）：`sponsorFlagKey()` 的 localStorage 记录只写不读，内存变量 `_sponsorShown` 刷新即失效。改为先读记录、命中就跳过。
+
+### 验证
+
+- `python3 app/build.py`：`version: 3.8.2`，三库 1325 / 2341 / 1366 解析齐全。
+- `python3 app/smoke.py`：`SELFTEST-PASS 86/86`（新增「模考存档按账号与题库隔离」断言）。
+
+---
+
 ## v3.8.1 — 2026-12-27
 
 把公开暴露的公共 AI 密钥收回服务端，并修掉「重新开始一轮」误清全库进度的问题。

@@ -1318,7 +1318,7 @@ h1{letter-spacing:.01em}
   <main id="view"></main>
 
   <footer class="tip">
-    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.8.1</span><br>
+    题库共 <b id="totalTxt">0</b> 题 · 本轮已抽过的题不会重复出现 · <span class="verline" id="verTxt">v3.8.2</span><br>
     键盘：<b>A–E</b> 选项 · <b>Enter</b> 提交 / 下一题 · <b>N</b> 不会<br>
     <button class="linkbtn" id="btnFeedback" type="button">联系开发者 · 反馈问题</button>
   </footer>
@@ -1868,7 +1868,10 @@ function applySnap(sn){
   st.revealed = !!sn.revealed;
   st.passed = !!sn.passed;
   padSel = 0;
-  save(); render();
+  // 回看只是看历史快照、没有新进度：只写本机，别触发无意义的云端 PUT
+  try{ persistLocal(); }catch(e){}
+  try{ console.log("[hist] 回看快照 id=" + sn.id + " revealed=" + !!sn.revealed); }catch(e){}
+  render();
   if(padRAF) padHighlight();
 }
 /* 回看只读缓存里的快照：不改已练题数、正确率与错题本 */
@@ -2169,6 +2172,10 @@ function exportMistakes(){
     return (qa ? qa.no : 0) - (qb ? qb.no : 0);
   });
   var name = (st.nickname || "同学");
+  // 导出的独立 HTML 不继承页面 :root 变量，标题与文件名要跟当前题库走
+  var bk = BANK_MAP[st.activeBank] || {};
+  var bankName = bk.name || "题库";
+  try{ console.log("[export] 错题本 bank=" + st.activeBank + " 题数=" + ids.length); }catch(e){}
   var body = ids.map(function(id, i){
     var q = byId.get(id), m = st.mistakes[id] || {};
     var opts = q.options.map(function(o, k){
@@ -2190,41 +2197,41 @@ function exportMistakes(){
   }).join("");
 
   var doc = '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">'
-    + '<title>中医外科学 · 错题本 ' + todayKey() + '</title>'
+    + '<title>' + esc(bankName) + ' · 错题本 ' + todayKey() + '</title>'
     + '<style>'
-    + '*{box-sizing:border-box}body{margin:0;padding:34px 30px 60px;background:var(--card);color:#241f19;'
+    + '*{box-sizing:border-box}body{margin:0;padding:34px 30px 60px;background:#fff;color:#241f19;'
     + 'font-family:-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;line-height:1.75;font-size:14px}'
     + 'header{border-bottom:2px solid #b23a2e;padding-bottom:14px;margin-bottom:22px}'
     + 'h1{font-family:"Songti SC",serif;font-size:23px;margin:0 0 8px;letter-spacing:.04em}'
-    + '.meta{font-size:12px;color:var(--ink3);line-height:1.9}'
+    + '.meta{font-size:12px;color:#918878;line-height:1.9}'
     + 'section{border-bottom:1px dashed #ddd5c6;padding:14px 0 18px;page-break-inside:avoid}'
-    + 'h3{font-size:14px;margin:0 0 8px;color:var(--ink2);font-weight:600}'
+    + 'h3{font-size:14px;margin:0 0 8px;color:#5d5548;font-weight:600}'
     + 'h3 .idx{display:inline-block;min-width:22px;height:22px;line-height:22px;text-align:center;'
     + 'background:#b23a2e;color:#fff;border-radius:50%;font-size:11.5px;margin-right:8px}'
-    + 'h3 em{font-style:normal;font-size:11px;color:var(--gold);background:#faf6ec;border-radius:4px;padding:1px 6px;margin-left:6px}'
+    + 'h3 em{font-style:normal;font-size:11px;color:#a8823f;background:#faf6ec;border-radius:4px;padding:1px 6px;margin-left:6px}'
     + '.stem{margin:0 0 9px;font-size:14.5px}'
     + '.opts{list-style:none;margin:0 0 9px;padding:0}'
-    + '.opts li{padding:2px 0;font-size:13.5px;color:var(--ink)}'
+    + '.opts li{padding:2px 0;font-size:13.5px;color:#3a332b}'
     + '.opts li b{font-weight:600;margin-right:3px}'
-    + '.opts li.ok{color:var(--green);font-weight:600}'
-    + '.opts li.no{color:var(--danger);text-decoration:line-through;text-decoration-thickness:1px}'
+    + '.opts li.ok{color:#2f6b5a;font-weight:600}'
+    + '.opts li.no{color:#b23a2e;text-decoration:line-through;text-decoration-thickness:1px}'
     + '.opts li.dim{color:#7a7263}'
     + '.ans{margin:0 0 6px;font-size:13px}'
-    + '.ans .bad{color:var(--danger);margin-right:20px}'
-    + '.ans .good{color:var(--green);font-weight:600}'
-    + '.ex{margin:6px 0 0;background:var(--sunk-2);border-left:3px solid #c9b990;padding:8px 12px;'
-    + 'font-size:12.8px;color:var(--ink2);line-height:1.8}'
-    + '.ex b{display:block;font-size:10.5px;letter-spacing:.16em;color:var(--gold);margin-bottom:2px;font-weight:500}'
-    + 'footer{margin-top:26px;font-size:11px;color:var(--ink-4);text-align:center}'
+    + '.ans .bad{color:#b23a2e;margin-right:20px}'
+    + '.ans .good{color:#2f6b5a;font-weight:600}'
+    + '.ex{margin:6px 0 0;background:#faf6ec;border-left:3px solid #c9b990;padding:8px 12px;'
+    + 'font-size:12.8px;color:#5d5548;line-height:1.8}'
+    + '.ex b{display:block;font-size:10.5px;letter-spacing:.16em;color:#a8823f;margin-bottom:2px;font-weight:500}'
+    + 'footer{margin-top:26px;font-size:11px;color:#a9a092;text-align:center}'
     + '@media print{body{padding:0 6mm}section{page-break-inside:avoid}h1{font-size:20px}}'
     + '</style></head><body>'
-    + '<header><h1>中医外科学 · 错题本</h1>'
+    + '<header><h1>' + esc(bankName) + ' · 错题本</h1>'
     + '<div class="meta">' + esc(name) + ' · 共 ' + ids.length + ' 题 · 导出于 ' + new Date().toLocaleString("zh-CN") + '</div></header>'
     + body
-    + '<footer>由「中医外科学 · 抽题练习」导出 · 建议用 Ctrl/⌘ + P 打印</footer>'
+    + '<footer>由「' + esc(bankName) + ' · 抽题练习」导出 · 建议用 Ctrl/⌘ + P 打印</footer>'
     + '</body></html>';
 
-  downloadText(doc, "中医外科学错题本-" + todayKey() + ".html", "text/html");
+  downloadText(doc, bankName + "错题本-" + todayKey() + ".html", "text/html");
   toast("已导出 " + ids.length + " 道错题");
 }
 
@@ -3380,6 +3387,18 @@ function bindMarks(){
       d.insertAdjacentHTML("beforeend", witemBody(Number(d.dataset.id)));
     });
   });
+  // 只练这题：收藏夹里的 [data-retry] 也要能点（原来这个委托只在 bindWrong 里，
+  // 登录后直接进收藏夹展开题目时按钮没反应）。标记放在 #view 上，两个页面共用一次绑定。
+  var view = document.getElementById("view");
+  if(view && !view.dataset.retryBound){
+    view.dataset.retryBound = "1";
+    view.addEventListener("click", function(e){
+      var b = e.target.closest ? e.target.closest("[data-retry]") : null;
+      if(!b || !b.dataset.retry) return;
+      try{ console.log("[marks] 只练这题 id=" + b.dataset.retry); }catch(err){}
+      reviewOne(Number(b.dataset.retry), "single");
+    });
+  }
 }
 function startMarked(){
   var ids = allMarkIds();
@@ -3686,6 +3705,13 @@ document.addEventListener("keydown", function(e){
     else if(k === "N"){ e.preventDefault(); pass(); }
     else if(e.key === "Enter"){ e.preventDefault(); submit(); }
   }else if(e.key === "Enter" || k === "N"){
+    // 回看态下还有回放缓存：与「下一题 →」按钮一致，先回放而不是直接跳新题
+    if(histFwd.length){
+      e.preventDefault();
+      try{ console.log("[hist] 键盘前进：回放缓存 " + histFwd.length + " 题"); }catch(err){}
+      goForward();
+      return;
+    }
     e.preventDefault(); serveNext();
   }
 });
@@ -4026,11 +4052,15 @@ function scheduleRetry(){
 function applyRemoteState(remote){
   applyingRemote = true;
   st = normalizeState(remote);
-  save();
+  // 拉回来的状态要保留云端时间戳：走 save() 会把它改成 now，本地时间就永久领先云端
+  var remoteAt = Number(remote && remote.updatedAt) || 0;
+  if(remoteAt) st.updatedAt = remoteAt;
+  try{ persistLocal(); }catch(e){}
   applyingRemote = false;
   render();
   setSync("saved");
   lastSyncAt = Number(st.updatedAt) || 0;
+  try{ console.log("[sync] 已采用云端进度 rev=" + (Number(st.rev) || 0) + " updatedAt=" + lastSyncAt); }catch(e){}
 }
 function schedulePush(){
   if(!canSync() || applyingRemote) return;
@@ -4390,8 +4420,13 @@ function maybeShowSponsor(){
   var tk = todayKey();
   if(_sponsorShown === tk) return;
   if(sponsorTodayCount() <= SPONSOR_THRESHOLD) return;
+  // 本机当天已经弹过就不再弹：原来只写不读，刷新页面后会重复弹
+  try{
+    if(localStorage.getItem(sponsorFlagKey()) === "1"){ _sponsorShown = tk; return; }
+  }catch(e){}
   _sponsorShown = tk;
   try{ localStorage.setItem(sponsorFlagKey(), "1"); }catch(e){}
+  try{ console.log("[sponsor] 今日答题 " + sponsorTodayCount() + " 题，弹一次赞助窗口 key=" + sponsorFlagKey()); }catch(e){}
   openSponsor(true);
 }
 
@@ -4596,8 +4631,8 @@ async function sendFeedback(){
 }
 
 /* ---------- v1.0：版本标记与更新公告 ---------- */
-var VER = "3.8.1", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
-var UPDATE_NOTICE = {"version":"3.8.1","title":"安全与稳定性修复：AI 密钥移出前端","sub":"公共 AI 体验通道改由服务端代理，顺带修好了重开一轮会清空收藏的问题。","items":["公共 AI 体验通道改为服务端代理：密钥与端点只存在于服务器环境变量（ZYWKX_AI_*），浏览器里不再有可被翻出来的凭据","AI 每日体验额度改由服务端按账号计数，不再依赖本地累加，换设备也不会多刷","修复「重新开始一轮」会把收藏、背题标记、打卡、累计刷题与模考历史一起清空的问题——现在只清当前题库这一轮的队列与正确率","修复静默同步遇到云端版本冲突时误显示「同步失败」，现在正确显示「云端有更新」","「我的 → AI 增强解析」同步展示服务端真实额度与通道状态（未配置时提示可自填 API）","自检升级为 84 项断言，并修掉一条会误报的密钥泄漏检查"]};                // 公告内容单一来源 app/notice.json（构建注入）
+var VER = "3.8.2", VER_KEY = "zywkx_seen_ver";   // 构建时以 app/VERSION 为准覆盖
+var UPDATE_NOTICE = {"version":"3.8.2","title":"练习与模考的一批体验修复","sub":"错题本导出、模考串库、收藏夹「只练这题」、键盘回看与赞助弹窗都修好了。","items":["错题本导出的 HTML 现在自带完整样式（原来颜色与边框全部失效），标题、文件名、页脚跟随当前题库，不再是写死的「中医外科学」","模拟考试按「账号 + 题库」分别存档：换题库或换账号不会再拿上一个库的题号去渲染，也不会把缺图题抽进试卷","收藏夹里展开题目后「只练这题」现在能正常点击（原来这个按钮的点击事件只绑在错题本页）","上一题回看状态下按 Enter / N 与「下一题」按钮行为一致：先回放缓存的题，不再直接跳到新题","回看历史快照不再触发云端推送；采用云端进度时保留云端时间戳，避免本地时间永久领先","赞助弹窗按本机当天记录只弹一次，刷新页面不会重复弹；自检升级为 86 项断言"]};                // 公告内容单一来源 app/notice.json（构建注入）
 function needUpdateNotice(){
   try{ return localStorage.getItem(VER_KEY) !== VER; }catch(e){ return true; }
 }
@@ -5297,26 +5332,61 @@ async function sendReport(){
 
 /* ---------- 模拟考试 ---------- */
 var EXKEY = "zywkx_exam_v1";
-var ex = (function(){
-  try{
-    var v = JSON.parse(localStorage.getItem(EXKEY) || "null");
-    if(!v || !Array.isArray(v.ids)) return null;
-    v.ids = v.ids.filter(function(id){ return byId.has(id); });
-    if(!v.ids.length) return null;
-    return v;
-  }catch(e){ return null; }
-})();
+// 模考存档按「账号 + 题库」隔离：换账号、换题库都不该看到别人的或别的库的卷子
+var ex = null, exLoaded = false, exKeyCached = "";
 var exTimer = null, exCount = 20, exDur = 20;
 
-function saveEx(){ try{ localStorage.setItem(EXKEY, JSON.stringify(ex)); }catch(e){} }
+function exKey(){
+  var uid = (currentUser && (currentUser.name || currentUser.id)) || "guest";
+  var bank = (st && st.activeBank) || "none";
+  return EXKEY + "_" + uid + "_" + bank;
+}
+// 卷子里的题号必须都在当前题库：题库一切换旧卷子就无法渲染（byId 取不到题）
+function examValid(){
+  if(!ex || !Array.isArray(ex.ids) || !ex.ids.length) return false;
+  if(String(ex.bank || "") !== String((st && st.activeBank) || "")) return false;
+  for(var i = 0; i < ex.ids.length; i++){ if(!byId.has(ex.ids[i])) return false; }
+  return true;
+}
+function loadEx(){
+  exLoaded = true;
+  ex = null;
+  try{
+    var v = JSON.parse(localStorage.getItem(exKey()) || "null");
+    if(v && Array.isArray(v.ids) && v.ids.length && !v.submitted) ex = v;
+  }catch(e){ ex = null; }
+  if(!examValid()) ex = null;
+}
+function examSync(){
+  var k = exKey();
+  if(k !== exKeyCached){ exKeyCached = k; exLoaded = false; ex = null; }
+  if(!exLoaded) loadEx();
+  if(ex && !examValid()){
+    // 题库已切换（或换号）：旧卷子作废，不清掉会拿旧题号去查当前 byId 直接报错
+    try{ console.warn("[exam] 卷子不属于当前题库 " + ((st && st.activeBank) || "") + "，已作废"); }catch(e){}
+    ex = null;
+  }
+}
+// 交卷结果也落盘（刷新后还能看到刚交的卷子）；每答一题不写，靠 pagehide 兜底
+function saveEx(){
+  try{
+    if(ex) localStorage.setItem(exKey(), JSON.stringify(ex));
+    else localStorage.removeItem(exKey());
+  }catch(e){}
+}
+window.addEventListener("pagehide", function(){
+  if(exLoaded && ex && !ex.submitted){ saveEx(); }
+});
 function exFmt(ms){
   if(ms < 0) ms = 0;
   var m = Math.floor(ms / 60000), s = Math.floor(ms % 60000 / 1000);
   return (m < 10 ? "0" : "") + m + ":" + (s < 10 ? "0" : "") + s;
 }
 function startExam(count, dur){
-  var ids = shuffle(QS.map(function(q){ return q.id; })).slice(0, count);
-  ex = { ids: ids, answers: {}, start: Date.now(), end: Date.now() + dur * 60000, idx: 0, submitted: false, dur: dur };
+  // 缺图题不能进试卷（作答时看不到图，等于必错）
+  var ids = shuffle(QS.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; })).slice(0, count);
+  ex = { ids: ids, answers: {}, start: Date.now(), end: Date.now() + dur * 60000, idx: 0, submitted: false, dur: dur, bank: st.activeBank };
+  try{ console.log("[exam] 开始考试 bank=" + st.activeBank + " 题量=" + ids.length + " 时长=" + dur + "min key=" + exKey()); }catch(e){}
   saveEx();
   render();
 }
@@ -5377,6 +5447,7 @@ function submitExam(auto){
 }
 
 function examHTML(){
+  examSync();
   if(ex && ex.submitted) return examResultHTML();
   if(ex) return examRunHTML();
 
@@ -5400,6 +5471,12 @@ function examHTML(){
 
 function examRunHTML(){
   var q = byId.get(ex.ids[ex.idx]);
+  if(!q){
+    // 卷子里出现当前题库没有的题号（切库/换号遗留）：直接作废，别让渲染抛错白屏
+    try{ console.warn("[exam] 第 " + (ex.idx + 1) + " 题不在当前题库，卷子作废"); }catch(e){}
+    ex = null; saveEx();
+    return examHTML();
+  }
   var picked = ex.answers[q.id];
   var answered = Object.keys(ex.answers).length;
   var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
@@ -5655,6 +5732,8 @@ function runSelfTest(){
     ok(typeof renderUpdateNotice === "function" && typeof showUpdate === "function", "更新公告渲染函数存在");
     // 14) 赞助开发者弹窗：本日答题超过 100 题触发一次
     ok(typeof maybeShowSponsor === "function" && typeof openSponsor === "function" && SPONSOR_THRESHOLD === 100, "赞助弹窗阈值 100 题");
+    ok(typeof exKey === "function" && exKey().indexOf("zywkx_exam_v1_") === 0
+       && exKey().indexOf(String(st.activeBank)) > 0, "模考存档按账号与题库隔离");
     var _tk = todayKey();
     st.daily[_tk] = { practiced: 100, answered: 0, correct: 0, passed: 0 };
     _sponsorShown = "";
