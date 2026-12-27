@@ -49,6 +49,10 @@ DISABLED_TTL = 10
 # 公共 AI 体验通道的按账号额度（进程内计数，重启清零；密钥只在这里读环境变量）
 _AI_MUTEX = threading.Lock()
 _AI_USAGE = {}   # {(day_key, username): count}
+# ThreadingHTTPServer 是多线程的：进程内共享的限量表与缓存都要加锁，
+# 否则并发请求下 dict 可能在遍历中被改写（RuntimeError: dictionary changed size）。
+_LOGIN_MUTEX = threading.Lock()
+_CACHE_MUTEX = threading.Lock()
 
 
 class ApiError(Exception):
@@ -138,34 +142,37 @@ def _login_key(ip, username):
 
 def login_locked_for(key):
     """返回剩余锁定秒数；0 表示未锁定。"""
-    rec = _LOGIN_FAILS.get(key)
-    if not rec or not rec.get("lock_until"):
-        return 0
-    left = int(rec["lock_until"] - time.time())
-    if left <= 0:
-        _LOGIN_FAILS.pop(key, None)
-        return 0
-    return left
+    with _LOGIN_MUTEX:
+        rec = _LOGIN_FAILS.get(key)
+        if not rec or not rec.get("lock_until"):
+            return 0
+        left = int(rec["lock_until"] - time.time())
+        if left <= 0:
+            _LOGIN_FAILS.pop(key, None)
+            return 0
+        return left
 
 
 def login_fail(key):
     now = time.time()
-    if len(_LOGIN_FAILS) > LOGIN_TRACK_MAX:
-        for k in [k for k, v in _LOGIN_FAILS.items() if not v.get("lock_until") or v["lock_until"] <= now]:
-            _LOGIN_FAILS.pop(k, None)
-    rec = _LOGIN_FAILS.get(key)
-    if not rec or now - rec.get("first", 0) > LOGIN_WINDOW:
-        rec = {"count": 0, "first": now, "lock_until": 0}
-    rec["count"] = int(rec.get("count") or 0) + 1
-    if rec["count"] >= LOGIN_MAX_FAILS:
-        rec["lock_until"] = now + LOGIN_LOCK
-        rec["count"] = 0
-        rec["first"] = now
-    _LOGIN_FAILS[key] = rec
+    with _LOGIN_MUTEX:
+        if len(_LOGIN_FAILS) > LOGIN_TRACK_MAX:
+            for k in [k for k, v in _LOGIN_FAILS.items() if not v.get("lock_until") or v["lock_until"] <= now]:
+                _LOGIN_FAILS.pop(k, None)
+        rec = _LOGIN_FAILS.get(key)
+        if not rec or now - rec.get("first", 0) > LOGIN_WINDOW:
+            rec = {"count": 0, "first": now, "lock_until": 0}
+        rec["count"] = int(rec.get("count") or 0) + 1
+        if rec["count"] >= LOGIN_MAX_FAILS:
+            rec["lock_until"] = now + LOGIN_LOCK
+            rec["count"] = 0
+            rec["first"] = now
+        _LOGIN_FAILS[key] = rec
 
 
 def login_clear(key):
-    _LOGIN_FAILS.pop(key, None)
+    with _LOGIN_MUTEX:
+        _LOGIN_FAILS.pop(key, None)
 
 
 def mask_ip(ip):
@@ -182,26 +189,34 @@ _DISABLED_CACHE = {"at": 0.0, "set": set()}
 
 
 def invalidate_disabled_cache():
-    _DISABLED_CACHE["at"] = 0.0
+    with _CACHE_MUTEX:
+        _DISABLED_CACHE["at"] = 0.0
 
 
 def disabled_usernames(store, force=False):
     now = time.time()
-    if force or now - float(_DISABLED_CACHE.get("at") or 0) > DISABLED_TTL:
-        try:
-            _DISABLED_CACHE["set"] = set(store.list_disabled())
+    with _CACHE_MUTEX:
+        if not force and now - float(_DISABLED_CACHE.get("at") or 0) <= DISABLED_TTL:
+            return set(_DISABLED_CACHE["set"])
+    try:
+        fresh = set(store.list_disabled())
+    except Exception:
+        traceback.print_exc()
+        fresh = None
+    with _CACHE_MUTEX:
+        if fresh is not None:
+            _DISABLED_CACHE["set"] = fresh
             _DISABLED_CACHE["at"] = now
-        except Exception:
-            traceback.print_exc()
-    return _DISABLED_CACHE["set"]
+        return set(_DISABLED_CACHE["set"])
 
 
 _STATS_CACHE = {"at": 0.0, "data": None}
 
 
 def invalidate_stats_cache():
-    _STATS_CACHE["at"] = 0.0
-    _STATS_CACHE["data"] = None
+    with _CACHE_MUTEX:
+        _STATS_CACHE["at"] = 0.0
+        _STATS_CACHE["data"] = None
 
 
 def ai_proxy_config():
@@ -247,11 +262,12 @@ def ai_usage_refund(username, day):
             _AI_USAGE[key] = used - 1
 
 
-def prepare_items(raw_items):
+def prepare_items(raw_items, store):
     """导入前全量校验：返回 (待写入行, 跳过列表, 无效列表)，不做任何写入。"""
     existing = set()
     try:
-        existing = {str(u.get("username") or "") for u in (STORE_REF.get("store").list_users() if STORE_REF.get("store") else [])}
+        if store is not None:
+            existing = {str(u.get("username") or "") for u in store.list_users()}
     except Exception:
         traceback.print_exc()
     ready, skipped, invalid, seen = [], [], [], set()
@@ -276,18 +292,16 @@ def prepare_items(raw_items):
     return ready, skipped, invalid
 
 
-# 让 prepare_items() 能拿到当前存储；route() 里每次请求设置
-STORE_REF = {}
-
-
 def admin_must_change(store, username):
-    """初始管理员密码（自动生成或环境变量指定）在首次改密前视为「待改密」。"""
+    """初始管理员密码（自动生成或环境变量指定）在首次改密前视为「待改密」。
+
+    直接查「该管理员是否改过密码 / 是否 bootstrap 建出来的」，
+    不依赖最近 N 条审计日志的窗口——日志一多、多管理员并存时会误判。
+    """
     try:
-        changed = store.list_audit(50, "admin.password.change")
-        if any(str(r.get("actor") or "") == username for r in changed):
+        if store.has_audit("admin.password.change", actor=username):
             return False
-        boot = store.list_audit(20, "admin.bootstrap")
-        return any(str(r.get("target") or "") == username for r in boot)
+        return store.has_audit("admin.bootstrap", target=username)
     except Exception:
         return False
 
@@ -463,6 +477,18 @@ class SQLiteStore:
             return self._all("SELECT * FROM audit_log WHERE action=? ORDER BY id DESC LIMIT ?", (action, int(limit)))
         return self._all("SELECT * FROM audit_log ORDER BY id DESC LIMIT ?", (int(limit),))
 
+    def has_audit(self, action, actor="", target=""):
+        """精确判断是否存在某条审计记录，不受「最近 N 条」窗口影响。"""
+        sql = "SELECT 1 FROM audit_log WHERE action=?"
+        args = [action]
+        if actor:
+            sql += " AND actor=?"
+            args.append(actor)
+        if target:
+            sql += " AND target=?"
+            args.append(target)
+        return self._one(sql + " LIMIT 1", tuple(args)) is not None
+
     def create_session(self, kind, username, thash, expires_at, created_at):
         self._run("INSERT INTO sessions(token_hash, kind, username, expires_at, created_at) VALUES (?,?,?,?,?)",
                   (thash, kind, username, expires_at, created_at))
@@ -482,6 +508,12 @@ class SQLiteStore:
     def list_sessions(self, kind, username, now_ts):
         return self._all("SELECT * FROM sessions WHERE kind=? AND username=? AND expires_at>?",
                          (kind, username, int(now_ts)))
+
+    def list_sessions_all(self, kind, now_ts):
+        """一次查全部账号的有效会话数：{username: n}，避免后台列表逐用户查库（N+1）。"""
+        rows = self._all("SELECT username, COUNT(*) AS n FROM sessions WHERE kind=? AND expires_at>? "
+                         "GROUP BY username", (kind, int(now_ts)))
+        return {str(r["username"]): int(r["n"] or 0) for r in rows}
 
     def delete_user_sessions(self, kind, username):
         self._run("DELETE FROM sessions WHERE kind=? AND username=?", (kind, username))
@@ -562,16 +594,43 @@ class SupabaseStore:
         except Exception as e:
             raise RuntimeError("Supabase %s %s 网络错误：%s" % (method, table, e))
 
+    # PostgREST 单次最多返回 1000 行（默认 max-rows），超出的会被静默截断。
+    # 全量读（用户/状态/停用名单）必须自己翻页，否则超过 1000 条后统计与查重会悄悄少数据。
+    PAGE_ROWS = 1000
+
     def _select(self, table, params=None):
         p = {"select": "*"}
         if params:
             p.update(params)
-        res = self._req("GET", table, params=p)
-        return res if isinstance(res, list) else []
+        explicit_limit = None
+        try:
+            if p.get("limit") is not None:
+                explicit_limit = int(p.get("limit"))
+        except Exception:
+            explicit_limit = None
+        if explicit_limit is not None:
+            res = self._req("GET", table, params=p)
+            return res if isinstance(res, list) else []
+        out = []
+        start = 0
+        while True:
+            page = dict(p)
+            page["limit"] = str(self.PAGE_ROWS)
+            page["offset"] = str(start)
+            res = self._req("GET", table, params=page)
+            rows = res if isinstance(res, list) else []
+            out.extend(rows)
+            if len(rows) < self.PAGE_ROWS:
+                break
+            start += self.PAGE_ROWS
+            if start > 200000:  # 兜底，避免异常接口导致无限翻页
+                break
+        return out
 
-    # Meoo 云数据库的 REST 读请求存在约 1–2 秒的复制延迟：刚写入的记录第一次读可能读不到。
-    # 对「刚写入就必须读到」的查询（登录查用户、校验会话），查不到时短暂重试。
-    FRESH_DELAYS = (0.2, 0.3, 0.45, 0.65, 0.9)
+    # Meoo 云数据库的 REST 读请求存在复制延迟：刚写入的记录第一次读可能读不到。
+    # 只有「刚写入就必须读到」（登录查用户、校验会话）才短暂重试；
+    # 原先是 5 次共约 2.5 秒，账号不存在时每次空等这么久，还放大了账号枚举的耗时特征。
+    FRESH_DELAYS = (0.25,)
 
     def _select_fresh(self, table, params=None):
         res = []
@@ -633,11 +692,22 @@ class SupabaseStore:
         return res[0] if isinstance(res, list) and res else None
 
     def create_users_bulk(self, rows, created_at):
-        """REST 无跨行事务：逐条写入，失败即停止并抛出，由调用方按「已写入 N 个」回报。"""
+        """REST 无跨行事务：按块批量插入（200 条一批），块失败时退化为逐条重试并如实回报。"""
         done = 0
-        for r in rows:
-            self.create_user(r["username"], r.get("name") or "", r["password_hash"], created_at)
-            done += 1
+        chunk_size = 200
+        for i in range(0, len(rows), chunk_size):
+            chunk = rows[i:i + chunk_size]
+            body = [{"username": r["username"], "display_name": r.get("name") or "",
+                     "password_hash": r["password_hash"], "must_change_password": 1,
+                     "created_at": created_at, "last_login_at": None} for r in chunk]
+            try:
+                self._req("POST", "users", body=body, prefer="return=minimal")
+                done += len(chunk)
+            except Exception:
+                # 整块失败（多因个别账号冲突）：逐条写，写到哪算哪，异常继续上抛
+                for r in chunk:
+                    self.create_user(r["username"], r.get("name") or "", r["password_hash"], created_at)
+                    done += 1
         return done
 
     def set_user_disabled(self, username, disabled, reason, updated_at):
@@ -670,6 +740,15 @@ class SupabaseStore:
             params["action"] = "eq." + action
         return self._select("audit_log", params)
 
+    def has_audit(self, action, actor="", target=""):
+        """精确判断是否存在某条审计记录：带 limit=1，不受「最近 N 条」窗口影响。"""
+        params = {"select": "id", "action": "eq." + action, "limit": "1"}
+        if actor:
+            params["actor"] = "eq." + actor
+        if target:
+            params["target"] = "eq." + target
+        return bool(self._select("audit_log", params))
+
     def create_session(self, kind, username, thash, expires_at, created_at):
         self._insert("sessions", {"token_hash": thash, "kind": kind, "username": username,
                                   "expires_at": int(expires_at), "created_at": created_at})
@@ -690,6 +769,24 @@ class SupabaseStore:
     def list_sessions(self, kind, username, now_ts):
         return self._select("sessions", {"kind": "eq." + kind, "username": "eq." + username,
                                          "expires_at": "gt.%d" % int(now_ts)})
+
+    def list_sessions_all(self, kind, now_ts):
+        """一次拉全部账号的有效会话（服务端聚合函数可用则直接 COUNT，否则本地计数）。"""
+        try:
+            res = self._req("POST", "rpc/count_sessions_by_user", body={"p_kind": kind, "p_now": int(now_ts)})
+            if isinstance(res, list):
+                return {str(r.get("username") or ""): int(r.get("n") or 0) for r in res if r.get("username")}
+        except Exception:
+            # 云库还没建这个函数时退化为普通查询（仍然只有一次请求，不再 N+1）
+            pass
+        rows = self._select("sessions", {"kind": "eq." + kind, "select": "username",
+                                         "expires_at": "gt.%d" % int(now_ts)})
+        out = {}
+        for r in rows:
+            u = str(r.get("username") or "")
+            if u:
+                out[u] = out.get(u, 0) + 1
+        return out
 
     def delete_user_sessions(self, kind, username):
         self._delete("sessions", {"kind": "eq." + kind, "username": "eq." + username})
@@ -1076,7 +1173,6 @@ class AppHandler(SimpleHTTPRequestHandler):
 
     def route(self, method, path):
         store = self.store
-        STORE_REF["store"] = store
         query = urllib.parse.parse_qs(urlparse(self.path).query)
         if method == "GET" and path == "/api/health":
             return {"ok": True, "time": now_iso(), "store": store.name}
@@ -1159,8 +1255,10 @@ class AppHandler(SimpleHTTPRequestHandler):
             left = login_locked_for(key)
             if left:
                 raise ApiError(429, "尝试次数过多，请 %d 分钟后再试" % max(1, left // 60))
+            t_lookup = time.time()
             row = store.find_user(username)
             if not row or not verify_password(password, row.get("password_hash") or ""):
+                print("[user.login] 失败（账号不存在或密码错误）查库耗时 %.2fs" % (time.time() - t_lookup))
                 login_fail(key)
                 raise ApiError(401, "账号或密码不正确")
             if username in disabled_usernames(store):
@@ -1302,23 +1400,19 @@ class AppHandler(SimpleHTTPRequestHandler):
             self.require_admin()
             # 统计要全量扫一遍用户状态，加短暂缓存，避免每次刷新都重算
             now = time.time()
-            cached = _STATS_CACHE.get("data")
-            if cached and now - float(_STATS_CACHE.get("at") or 0) <= STATS_TTL:
+            with _CACHE_MUTEX:
+                cached = _STATS_CACHE.get("data")
+                cached_at = float(_STATS_CACHE.get("at") or 0)
+            if cached and now - cached_at <= STATS_TTL:
                 return cached
             data = compute_admin_stats(store.list_users(), store.list_states())
-            _STATS_CACHE["at"] = now
-            _STATS_CACHE["data"] = data
+            with _CACHE_MUTEX:
+                _STATS_CACHE["at"] = now
+                _STATS_CACHE["data"] = data
             return data
 
         if method == "GET" and path == "/api/admin/users":
             self.require_admin()
-            users = list_admin_users(store.list_users(), store.list_states(),
-                                     disabled_usernames(store))
-            users = search_users(users, (query.get("q") or [""])[0])
-            now_ts = int(time.time())
-            for u in users:
-                u["sessions"] = count_sessions(store, "user", u["username"], now_ts)
-            total = len(users)
             try:
                 page = max(1, int((query.get("page") or ["1"])[0]))
             except Exception:
@@ -1327,8 +1421,28 @@ class AppHandler(SimpleHTTPRequestHandler):
                 size = min(200, max(10, int((query.get("size") or ["50"])[0])))
             except Exception:
                 size = 50
+            users = list_admin_users(store.list_users(), store.list_states(),
+                                     disabled_usernames(store))
+            users = search_users(users, (query.get("q") or [""])[0])
+            total = len(users)
+            # 先分页再补会话数：原来对全量用户逐个查一次有效的会话（上千条账号就是上千次 REST），
+            # 现在只算当前页，而且一次批量查询拿到全部账号的会话数。
+            page_users = users[(page - 1) * size: page * size]
+            now_ts = int(time.time())
+            try:
+                sess_map = store.list_sessions_all("user", now_ts)
+            except Exception:
+                traceback.print_exc()
+                sess_map = None
+            if sess_map is None:
+                sess_map = {u["username"]: count_sessions(store, "user", u["username"], now_ts)
+                            for u in page_users}
+            for u in page_users:
+                u["sessions"] = int(sess_map.get(u["username"]) or 0)
+            print("[admin.users] page=%d size=%d total=%d 本页 %d 个账号"
+                  % (page, size, total, len(page_users)))
             return {"ok": True, "total": total, "page": page, "size": size,
-                    "users": users[(page - 1) * size: page * size]}
+                    "users": page_users}
 
         if method == "GET" and path == "/api/admin/audit":
             self.require_admin()
@@ -1388,11 +1502,17 @@ class AppHandler(SimpleHTTPRequestHandler):
             if len(items) > 5000:
                 raise ApiError(400, "单次最多导入 5000 个账号")
             # 先全量校验（账号格式 / 密码长度 / 重复 / 已存在），一行都不写，避免失败时只写了一半
-            ready, skipped, invalid = prepare_items(items)
+            ready, skipped, invalid = prepare_items(items, store)
             if not ready:
-                return {"ok": False, "committed": True, "added": [], "skipped": skipped, "invalid": invalid,
-                        "summary": {"added": 0, "skipped": len(skipped), "invalid": len(invalid)},
-                        "message": "没有可导入的有效行，未写入任何账号"}
+                # 「一行都没写进去」用 400 表达失败，正文仍然带明细给前端展示
+                print("[admin.import] 无可导入有效行：候选 %d 行，跳过 %d，无效 %d"
+                      % (len(items), len(skipped), len(invalid)))
+                self.send_json({"ok": False, "committed": True, "added": [], "skipped": skipped,
+                                "invalid": invalid,
+                                "summary": {"added": 0, "skipped": len(skipped), "invalid": len(invalid)},
+                                "error": "没有可导入的有效行",
+                                "message": "没有可导入的有效行，未写入任何账号"}, 400)
+                return None
             created_at = now_iso()
             rows = [{"username": r["username"], "name": r["name"],
                      "password_hash": hash_password(r["password"])} for r in ready]

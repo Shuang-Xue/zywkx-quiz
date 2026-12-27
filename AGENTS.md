@@ -22,7 +22,7 @@
 | `app/admin_template.html` | 管理后台模板（占位 `/*__QIDX__*/` `/*__BANKS__*/`） |
 | `app/build.py` | 构建脚本：题库 → `site/`、`site/admin.html`、`site/banks/*.json`、PWA 资源、`docs/` |
 | `app/build_offline.py` | 生成离线单文件版 `offline/中医外科学-抽题练习-离线版.html` |
-| `app/notice.json` + `app/VERSION` | 版本号（当前 3.8.2）与更新公告（`version` 必须等于 `VERSION`） |
+| `app/notice.json` + `app/VERSION` | 版本号（当前 3.8.3）与更新公告（`version` 必须等于 `VERSION`） |
 | `app/pwa/` | `manifest.json`、`sw.js`（学生端）、`admin-manifest.json`（管理端）、图标 |
 | `server.py` | 后端：静态托管 `site/` + 全部 API + 双存储（SQLite / Supabase） |
 | `banks/` `explain/` | 题库源数据与解析（由脚本生成，不要手改 JSON） |
@@ -109,6 +109,8 @@ git push origin $NEW:refs/heads/backup-selfhost   # 35124e9..26ebb26，快进
 - **离线单文件版**：`offline/…离线版.html` 内嵌 5032 题，无登录/无云同步，保留自备 API 的 AI 解析；报错/反馈改为邮件联系 `dongzirui62@gszy.edu.cn`。
 - **PWA**：`sw.js` 只缓存页面外壳，**`/api/*` 一律不拦截不缓存**（旧版缓存过接口，会导致串号/旧数据）；缓存名 `zywkx-pwa-<版本>`，发版自动清旧缓存。后台 `admin.html` 也有独立 manifest 可安装为「数据后台」。
 - **版本公告**：改版本要同时改 `app/VERSION`、`app/notice.json`（`version` 必须一致）、模板里的 `var VER = "x.y.z"`，并补 `CHANGELOG.md`。
+
+- **后端可靠性与性能约定（v3.8.3）**：`SupabaseStore._select()` 对全量读自动翻页（`PAGE_ROWS=1000`，`limit`+`offset`），因为 PostgREST 单次最多 1000 行、多了会静默截断；显式传 `limit` 的单条查询仍走单次请求。`_select_fresh()` 的复制延迟重试只保留 1 次 0.25 秒（原先 5 次共 2.5 秒，账号不存在时会白等并放大枚举耗时特征）。`GET /api/admin/users` 必须**先切页再补会话数**，用 `list_sessions_all(kind, now_ts)` 一次批量取（云端优先 RPC `count_sessions_by_user`，未建时退化为一次普通查询），禁止再对全量用户逐条 `count_sessions()`（N+1）。`ThreadingHTTPServer` 是多线程的，`_LOGIN_FAILS` 用 `_LOGIN_MUTEX`、`_DISABLED_CACHE` / `_STATS_CACHE` 用 `_CACHE_MUTEX`，`disabled_usernames()` 返回副本；`STORE_REF` 已删除，`prepare_items(items, store)` 显式传存储。`admin_must_change()` 用 `store.has_audit(action, actor/target)` 精确查询，不再只看最近 N 条审计。云端 `create_users_bulk()` 按 200 条一批插入，块失败才退化为逐条。导入无有效行返回 **HTTP 400**（正文带 `skipped`/`invalid`），后台 `adminReq` 把失败正文挂到 `err.data` 供 `importUsers()` 展示明细。
 
 ## 7. 禁止事项
 

@@ -571,6 +571,7 @@ async function adminReq(method, path, body){
   if(!res.ok){
     var err = new Error((data && (data.message || data.error)) || ("HTTP " + res.status));
     err.status = res.status;
+    err.data = data;   // 失败响应里的明细（如导入的 skipped/invalid）也要能拿到
     throw err;
   }
   return data;
@@ -962,6 +963,16 @@ async function importUsers(){
     }
   }catch(e){
     if(e.status === 401){ showLogin(); return; }
+    // 导入失败（含「没有可导入的有效行」的 400）时，响应正文仍带明细，先把明细显示出来
+    var d = e.data || {};
+    if(d.summary){
+      var sp2 = d.summary;
+      setMsg("importMsg", (d.message ? d.message + " · " : "") + "新增 " + num(sp2.added) + " · 跳过 " + num(sp2.skipped) + " · 失败 " + num(sp2.invalid), "warn");
+      if(d.invalid && d.invalid.length){
+        alert("以下行未导入：\n" + d.invalid.slice(0, 6).map(function(x){ return x.line + "：" + x.reason; }).join("\n"));
+      }
+      return;
+    }
     setMsg("importMsg", e.message || "导入失败", "warn");
   }finally{
     btn.disabled = false; btn.textContent = "导入账号";

@@ -4,6 +4,28 @@
 
 ---
 
+## v3.8.3 — 2026-12-27
+
+后端可靠性与性能：云端全量读取翻页、后台账号列表去掉 N+1、账号不存在不再空等、进程内共享状态加锁。
+
+### 修复
+
+- **云端全量读被静默截断**（`server.py` `SupabaseStore._select`）：PostgREST 单次最多返回 1000 行，原来 `list_users()` / `list_states()` / `list_disabled()` 都是一次读完，账号或状态超过 1000 条后统计、账号列表、导入查重会悄悄少数据。改为 `limit`+`offset` 每页 1000 行翻页（显式传 `limit` 的单条查询仍走单次请求，不额外翻页）。
+- **`GET /api/admin/users` 的 N+1**：原来先对全量用户逐个 `count_sessions()`（每个账号一次 REST），最后才切页。改为先按 `page/size` 切页，再用新的 `list_sessions_all(kind, now_ts)` 一次拿到全部账号的有效会话数（SQLite 用 `GROUP BY`，云端优先走 `count_sessions_by_user` 函数、没建该函数时退化为一次普通查询），只有批量查询整体失败才回退逐条。
+- **账号不存在时白等约 2.5 秒**（`SupabaseStore.FRESH_DELAYS`）：复制延迟重试原来 5 次共约 2.5 秒，登录查不存在账号、后台新增账号查重都会空等，还放大了「按耗时猜账号是否存在」的特征。改为 1 次 0.25 秒；`[user.login]` 会打印失败查库耗时便于观察。
+- **云端批量导入逐条 POST**（`create_users_bulk`）：改为 200 条一批插入，整块失败时才退化为逐条重试并继续如实回报「已写入 N 个」。
+- **多线程共享状态无锁**：`_LOGIN_FAILS`（`_LOGIN_MUTEX`）与 `_DISABLED_CACHE` / `_STATS_CACHE`（`_CACHE_MUTEX`）加锁；`disabled_usernames()` 返回副本，避免调用方在遍历时被其他线程改写。`STORE_REF` 删除，改为 `prepare_items(items, store)` 显式传存储。
+- **管理员「待改密」误判**：`admin_must_change()` 原来只看最近 50 / 20 条审计日志，改为 `store.has_audit(action, actor/target)` 精确查询（带 `limit 1`）。
+- **导入无有效行返回 200**：改为 HTTP 400（正文仍带 `skipped` / `invalid` 明细）；后台 `adminReq` 把失败响应挂到 `err.data`，`importUsers()` 在 catch 里继续展示「新增/跳过/失败」和未导入行明细，交互不变。
+
+### 验证
+
+- `python3 -m py_compile server.py` 通过；`python3 app/build.py`：`version: 3.8.3`，三库 1325 / 2341 / 1366。
+- `python3 app/smoke.py`：`SELFTEST-PASS 86/86`。
+- 本地起服务后抽查 `/api/health`、首页 200、后台 `/admin.html` 200；`GET /api/admin/users` 与导入空行（400）走真实接口验证。
+
+---
+
 ## v3.8.2 — 2026-12-27
 
 修掉一批练习与模考链路上的体验问题，重点是错题本导出、模考串库和收藏夹按钮失效。
