@@ -11,16 +11,17 @@
  */
 const CACHE = "zywkx-pwa-__VER__";
 const QS = self.location.search || "";
+// 只预缓存「本部署一定有的」资源：学生端页面、图标与 manifest。
+// admin.html / admin-* 只有自建服务（server.py）才有，GitHub Pages 的 docs/ 里没有，
+// 预缓存它们只会每次安装都打一堆无意义的 404。$ADMIN 由构建按目标目录替换：
+//   site/ -> 后台资源（服务端托管，确实存在）   docs/ -> 空数组（演示站无后台）
 const PRECACHE = [
   "./" + QS,
   "./index.html" + QS,
-  "./admin.html" + QS,
   "./icon-192.png" + QS,
   "./icon-512.png" + QS,
-  "./admin-icon-192.png" + QS,
-  "./manifest.json" + QS,
-  "./admin-manifest.json" + QS
-];
+  "./manifest.json" + QS
+].concat($ADMIN);
 const API_PREFIX = "/api/";
 const ADMIN_PAGES = ["/admin", "/admin.html", "/admin/"];
 

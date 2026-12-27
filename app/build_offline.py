@@ -60,13 +60,14 @@ src_files = sorted(
 )
 app_js = "".join(open(f, encoding="utf-8").read() for f in src_files)
 
-# 不把公共 AI 通道凭据带进离线文件
+# 不把公共 AI 通道带进离线文件：离线版一律显示「未配置」，用户要 AI 就在
+# 「我的 → AI 增强解析」填自己的端点/Key（自 v3.8.1 起前端只剩 { proxy, available } 两个开关，
+# 旧版这里按 endpoint/key/model 形状做替换，改版后正则匹配不到会直接 SystemExit）。
 app_js, _n_ai = re.subn(
-    r"var AI_DEFAULT = \(function\(\)\{.*?\}\)\(\);",
-    'var AI_DEFAULT = { endpoint: "", key: "", model: "" };',
+    r"var AI_DEFAULT = \{[^}]*\};",
+    "var AI_DEFAULT = { proxy: false, available: false };",
     app_js,
     count=1,
-    flags=re.S,
 )
 if _n_ai != 1:
     raise SystemExit("未能清理 AI 默认通道配置")

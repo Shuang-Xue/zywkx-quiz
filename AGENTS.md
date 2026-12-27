@@ -22,11 +22,11 @@
 | `app/admin_template.html` | 管理后台模板（占位 `/*__QIDX__*/` `/*__BANKS__*/`） |
 | `app/build.py` | 构建脚本：题库 → `site/`、`site/admin.html`、`site/banks/*.json`、PWA 资源、`docs/` |
 | `app/build_offline.py` | 生成离线单文件版 `offline/中医外科学-抽题练习-离线版.html` |
-| `app/notice.json` + `app/VERSION` | 版本号（当前 3.8.3）与更新公告（`version` 必须等于 `VERSION`） |
+| `app/notice.json` + `app/VERSION` | 版本号（当前 3.8.4）与更新公告（`version` 必须等于 `VERSION`） |
 | `app/pwa/` | `manifest.json`、`sw.js`（学生端）、`admin-manifest.json`（管理端）、图标 |
 | `server.py` | 后端：静态托管 `site/` + 全部 API + 双存储（SQLite / Supabase） |
 | `banks/` `explain/` | 题库源数据与解析（由脚本生成，不要手改 JSON） |
-| `site/` `docs/` | **构建产物，勿手改**；`docs/` 是 GitHub Pages 客户端版（不含 admin） |
+| `site/` `docs/` `offline/` | **构建产物，勿手改，也不进版本库**（v3.8.4 起 `.gitignore`）；`docs/` 是 GitHub Pages 客户端版（不含 admin） |
 | `deploy/meoo_schema.sql`、`deploy/meoo_state_fn.sql`、`deploy/README.md` | 云数据库建表/函数 SQL 与部署踩坑记录 |
 | `mise.toml`、`.dockerignore` | Meoo 部署协议（`tasks.build/dev/start`，`[meoo.deploy] mode="server" port=9000`） |
 
@@ -35,8 +35,9 @@
 ## 3. 构建与发布
 
 ```bash
-python app/build.py       # 改完前端/题库必须重新构建（生成 site/ 与 docs/）
+python app/build.py       # 改完前端/题库必须重新构建（生成 site/ 与 docs/，产物不入库）
 python app/smoke.py       # 冒烟自检（无头浏览器跑 ?selftest=1），必须 PASS
+python -m unittest discover -s tests -v   # 后端接口单测（临时 SQLite + 真实 HTTP），必须 OK
 python server.py --port 8080 --site site   # 本地起服务（默认 SQLite: data/app.db）
 meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTimeout 直接重试一次
 ```
@@ -111,6 +112,8 @@ git push origin $NEW:refs/heads/backup-selfhost   # 35124e9..26ebb26，快进
 - **版本公告**：改版本要同时改 `app/VERSION`、`app/notice.json`（`version` 必须一致）、模板里的 `var VER = "x.y.z"`，并补 `CHANGELOG.md`。
 
 - **后端可靠性与性能约定（v3.8.3）**：`SupabaseStore._select()` 对全量读自动翻页（`PAGE_ROWS=1000`，`limit`+`offset`），因为 PostgREST 单次最多 1000 行、多了会静默截断；显式传 `limit` 的单条查询仍走单次请求。`_select_fresh()` 的复制延迟重试只保留 1 次 0.25 秒（原先 5 次共 2.5 秒，账号不存在时会白等并放大枚举耗时特征）。`GET /api/admin/users` 必须**先切页再补会话数**，用 `list_sessions_all(kind, now_ts)` 一次批量取（云端优先 RPC `count_sessions_by_user`，未建时退化为一次普通查询），禁止再对全量用户逐条 `count_sessions()`（N+1）。`ThreadingHTTPServer` 是多线程的，`_LOGIN_FAILS` 用 `_LOGIN_MUTEX`、`_DISABLED_CACHE` / `_STATS_CACHE` 用 `_CACHE_MUTEX`，`disabled_usernames()` 返回副本；`STORE_REF` 已删除，`prepare_items(items, store)` 显式传存储。`admin_must_change()` 用 `store.has_audit(action, actor/target)` 精确查询，不再只看最近 N 条审计。云端 `create_users_bulk()` 按 200 条一批插入，块失败才退化为逐条。导入无有效行返回 **HTTP 400**（正文带 `skipped`/`invalid`），后台 `adminReq` 把失败正文挂到 `err.data` 供 `importUsers()` 展示明细。
+
+- **仓库整洁度约定（v3.8.4）**：`site/` `docs/` `offline/` `.todo/` `skills/` `src/` 一律 `.gitignore` + `git rm --cached`，源码之外不提交任何产物或平台生成目录；构建产物由本地 `python app/build.py` 与 `.github/workflows/pages.yml` 现生成。`build.py` 写完 `banks/*.json` 后必须清理不在当前 `BANKS` 里的旧文件，`sw.js` 的 `$ADMIN` 占位由构建按目录替换（`site/` 带后台资源，`docs/` 为空数组），不要在 `sw.js` 里硬写 `admin.html`。后端改动必须让 `tests/test_server_api.py` 通过（`mise run test`），它用临时 SQLite + 随机端口起真实 `server.py`，覆盖登录锁定 / 越权 / 409 乐观锁 / 批量导入 / 停用踢下线 / 改密撤销会话。GitHub Pages 首次启用需手工把仓库 Pages Source 设为「GitHub Actions」。
 
 ## 7. 禁止事项
 

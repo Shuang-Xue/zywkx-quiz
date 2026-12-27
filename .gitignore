@@ -113,3 +113,15 @@ tmp/
 /core
 /.core.hmbtNy
 /.core.dump
+
+# ---- 构建产物不进版本库（v3.8.4）----
+# 由 python app/build.py / app/build_offline.py 生成；发布走「Meoo 部署」与
+# GitHub Actions（见 .github/workflows/pages.yml），离线包挂 Releases。
+/site/
+/docs/
+/offline/
+
+# ---- 平台/工具生成的目录，不属于本项目源码 ----
+/.todo/
+/skills/
+/src/

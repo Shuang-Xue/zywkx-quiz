@@ -4,6 +4,42 @@
 
 ---
 
+## v3.8.4 — 2026-12-27
+
+仓库整洁度与工程化：构建产物不再进版本库，补上后端接口单测与 GitHub Actions，修掉一批构建脚本与文档的陈旧问题。
+
+### 仓库与构建
+
+- **构建产物移出版本库**：`site/`（3.5 MB）、`docs/`（2.9 MB）、`offline/`（2.8 MB）原本占仓库约 66%，现在全部 `.gitignore`，改一行源码不再提交几 MB 产物 diff。产物改由 `python app/build.py` / `app/build_offline.py` 现生成：`site/` 供 Meoo 容器部署，`docs/` 由 CI 发布 Pages，`offline/` 作为 CI artifact
+- **新增 `.github/workflows/pages.yml`**：push/PR 跑「构建 + 后端单测」；main 上再发布 `docs/` 到 GitHub Pages、上传离线单文件版。首次启用需在仓库 Settings → Pages 把 Source 选成「GitHub Actions」
+- **清掉仓库根目录的工具残留**：`.todo/`（14 个平台任务 JSON）、`skills/`（技能缓存目录）、`src/supabase/`（未被 Python + 原生 JS 引用的 TS 类型文件）不再跟踪
+- **发布物不再残留空壳题库**：`build.py` 写 `site/banks`、`docs/banks` 前先删掉不在当前 `BANKS` 里的旧文件——`{"questions":[]}` 的 16 字节 `neike.json` 就是旧库下架后留下的
+- **`sw.js` 预缓存按部署分别生成**：`PRECACHE` 里的 `./admin.html`、管理端图标与 manifest 只有 `site/` 有，GitHub Pages 的 `docs/` 没有；新增 `$ADMIN` 占位由构建替换（`site/` → 后台资源，`docs/` → `[]`），演示站安装 SW 不再打 404
+
+### 修掉
+
+- `build.py` 环境变量 `ZYwkx_SHARE` 拼写笔误 → `ZYWKX_SHARE`（原来设了也不生效）
+- README 自动改写版本号的正则只匹配「当前版本 **vX**」，标题行「版本 **vX**」匹配不到，改成两条正则都覆盖
+- `smoke.py` 的 `tempfile.mkdtemp()` 浏览器配置目录用完不删，每次冒烟留几十 MB 在 `/tmp`，改用 `finally` + `shutil.rmtree`
+
+### 新增测试
+
+- `tests/test_server_api.py`（unittest，零依赖）：拉起真实 `server.py` + 临时 SQLite + 随机端口，覆盖 9 组接口语义——健康检查与静态页、未登录 401 与非管理员越权、登录 5 次失败锁定 429、重复账号 409、批量导入（全无效 → 400 带明细 / 有效行 → 200 且真的能登录）、进度乐观锁 409 带回云端 `state`/`rev`、停用踢下线与启用恢复、改密撤销其它会话。实际耗时约 1.3 秒
+- `mise.toml` 新增 `tasks.test` → `python3 -m unittest discover -s tests -v`
+
+### 文档
+
+- **README 重写**：删掉早期 WorkBuddy SDK、手机号/微信登录、SDK 加载策略等已过时内容，补上真实目录结构、接口清单、双存储说明、`mise run` 任务、测试与三种部署方式；分支与版本行与 `AGENTS.md` 对齐
+
+### 验证
+
+- `python3 app/build.py` → `version: 3.8.4`，三库 1325/2341/1366，`stale bank removed: site/banks/neike.json` + `docs/banks/neike.json`
+- `python3 -m unittest discover -s tests -v` → 9/9 OK（1.3s）
+- `python3 app/smoke.py` → `SELFTEST-PASS 86/86`
+- 仓库跟踪文件：`site/` 17 → 0、`docs/` 13 → 0、`offline/` 1 → 0、`.todo/` 14 → 0、`skills/` 16 → 0、`src/` 3 → 0
+
+---
+
 ## v3.8.3 — 2026-12-27
 
 后端可靠性与性能：云端全量读取翻页、后台账号列表去掉 N+1、账号不存在不再空等、进程内共享状态加锁。

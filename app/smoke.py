@@ -9,6 +9,7 @@ import http.server
 import html as html_mod
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -74,6 +75,9 @@ def main():
                              errors="replace", timeout=90).stdout or ""
     except subprocess.TimeoutExpired:
         out = ""
+    finally:
+        # 临时浏览器配置目录要回收：每跑一次冒烟都留几十 MB 在 /tmp 里会慢慢堆起来
+        shutil.rmtree(prof, ignore_errors=True)
     srv.shutdown()
 
     m = re.search(r"<title>([^<]*)</title>", out)

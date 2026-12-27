@@ -1,0 +1,65 @@
+# 构建 + 后端单测 + 发布 GitHub Pages 演示站
+#
+# 为什么要有这个工作流：v3.8.4 起 site/ 与 docs/ 不再进版本库（原来是 66% 的仓库体积，
+# 每改一行源码都要提交几 MB 的产物 diff）。产物改由本工作流在 CI 里现构建：
+#   - docs/       → GitHub Pages 演示站（纯前端，进度存 localStorage）
+#   - offline/    → 作为 artifact 上传，需要时挂到 Releases
+#   - 后端单测     → 每次 push / PR 都跑一遍 server.py 的真实接口
+#
+# 首次启用需要一次性手工设置：仓库 Settings → Pages → Source 选「GitHub Actions」。
+name: build-and-pages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pages-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      # 构建内含题库结构校验与版本一致性校验（README / CHANGELOG / notice.json）
+      - name: Build (site + docs + offline)
+        run: python3 app/build.py && python3 app/build_offline.py
+
+      - name: Backend API tests
+        run: python3 -m unittest discover -s tests -v
+
+      - name: Upload offline single-file build
+        uses: actions/upload-artifact@v4
+        with:
+          name: offline-html
+          path: offline/*.html
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: docs
+
+  deploy:
+    needs: build
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4
