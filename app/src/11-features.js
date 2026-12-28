@@ -637,6 +637,20 @@ function meHTML(){
   var themeNow = (st.settings && st.settings.theme) || "light";
   var fsNow = Number(st.settings && st.settings.fontScale);
   if(!(fsNow >= 0 && fsNow <= 2)) fsNow = 1;
+  var skinNow = skinOf(st.settings && st.settings.skin);
+  html += '<div class="card"><div class="sec">皮肤中心</div>'
+        + '<div class="shade" style="margin-top:2px">换一套底色与强调色，深色模式会跟着自动适配。点一下立即生效，并随账号同步。</div>'
+        + '<div class="skins">'
+        +   SKINS.map(function(sk){
+              var stl = '--sp:' + sk.sp + ';--spd:' + sk.spd + ';--sa:' + sk.sa
+                      + ';--sb1:' + sk.sb1 + ';--sb2:' + sk.sb2;
+              return '<button type="button" class="skin' + (skinNow === sk.id ? ' on' : '') + '" data-skin-opt="' + sk.id + '">'
+                   +   '<i class="skin-prev" style="' + stl + '"></i>'
+                   +   '<span class="skin-txt"><b class="skin-name">' + sk.name + '</b>'
+                   +   '<small class="skin-desc">' + sk.desc + '</small></span>'
+                   + '</button>';
+            }).join("")
+        + '</div></div>';
   html += '<div class="card"><div class="sec">外观</div>'
         + '<div class="set-row"><div><b>主题</b>'
         + '<small>深色模式适合夜间刷题，跟随系统会随手机设置自动切换</small></div></div>'
@@ -904,6 +918,16 @@ function bindMe(){
   });
   var pb = gel("btnPwa");
   if(pb) pb.addEventListener("click", enablePwa);
+  document.querySelectorAll("[data-skin-opt]").forEach(function(b){
+    b.addEventListener("click", function(){
+      var v = skinOf(b.getAttribute("data-skin-opt"));
+      if(skinOf(st.settings.skin) === v) return;   /* 点已选中的皮肤不做无意义重渲染 */
+      st.settings.skin = v;
+      save(); applyAppearance(); render();
+      var hit = SKINS.filter(function(sk){ return sk.id === v; })[0];
+      toast("已切换皮肤：" + (hit ? hit.name : v));
+    });
+  });
   document.querySelectorAll("[data-theme-opt]").forEach(function(b){
     b.addEventListener("click", function(){
       var v = b.getAttribute("data-theme-opt");

@@ -4,6 +4,21 @@
 
 ---
 
+## v3.8.8 — 2026-12-28
+
+新增「我的 → 皮肤中心」：4 套预设画面主题，点一下立即生效，随账号同步。
+
+### 新增
+- **皮肤中心**（`app/src/06-appearance.js` 的 `SKINS`、`app/template.html` 的皮肤 CSS 块、`app/src/11-features.js` 的卡片与绑定）：预设 4 套 —— `glass` 液态玻璃（默认）、`paper` 宣纸、`jade` 青玉、`dusk` 暮山。每套只覆盖 `--paper` / `--paper-deep` / `--accent*` / `--sh-accent` / `--glow-1..2` 与 `body:before` 的四团光斑配色，不改任何 class 名与 DOM 结构，`?selftest=1` 不受影响。
+- **深浅色自动适配**：深色组合用 `[data-theme="dark"][data-skin="…"]`（特异度 0,2,0）压过裸的 `[data-theme="dark"]`，因此「宣纸 + 深色」得到暖夜墨色、「青玉 + 深色」得到墨绿夜，而不是退回冷蓝。
+- **皮肤随账号同步**：`settings.skin` 加进 `normalizeSettings()`，非法 id 回落 `glass`（`skinOf()`），换设备/重装不会读到脏值；皮肤只换配色，不引入 `backdrop-filter`，不影响 v3.8.7 的降载结论。
+
+### 验证
+- `python3 app/build.py` → `version: 3.8.8`
+- 产物含 `data-skin="paper|jade|dusk"`、`.skins`、`data-skin-opt`、`皮肤中心`
+- `python3 -m unittest discover -s tests` → 9 项通过；`python3 app/smoke.py` → 自检全绿
+- 预览切到「我的」可见 4 个皮肤卡，点选后 `html[data-skin]` 立即变化，深色下配色同步
+
 ## v3.8.7 — 2026-12-28
 
 性能：修 Edge 下刷题页静置就让 GPU 满载、错题本卡死十几帧的问题。按同学反馈的卡顿诊断报告逐条核对了代码。

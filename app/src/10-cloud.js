@@ -70,6 +70,8 @@ function normalizeSettings(raw){
     wrongTopic: (typeof t === "string") ? t : "",
     wrongSort: (v === "no" || v === "worst") ? v : "recent",
     theme: (th === "dark" || th === "auto") ? th : "light",
+    /* v3.8.8 皮肤：非法 id 一律回落到默认皮肤，否则换设备会读到脏值 */
+    skin: skinOf(s.skin),
     fontScale: (fs >= 0 && fs <= 2) ? fs : 1,
     pwaHinted: !!s.pwaHinted,
     examName: (typeof s.examName === "string") ? s.examName.slice(0, 20) : "",

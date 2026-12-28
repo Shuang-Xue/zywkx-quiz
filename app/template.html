@@ -1273,6 +1273,98 @@ h1{letter-spacing:.01em}
 }
 .more-wrap{display:flex;justify-content:center;padding:14px 0 6px}
 .more-wrap .btn{min-width:210px}
+
+/* ============================================================
+   v3.8.8 · 皮肤中心（预设皮肤）
+   只覆盖底色 / 强调色 / 背景光斑配色这几组 token，不改任何 class 名
+   与 DOM 结构（?selftest=1 依赖）。皮肤块必须写在 [data-theme] 之后；
+   深色组合用双属性选择器（特异度 0,2,0）压过裸的 [data-theme="dark"]。
+   ============================================================ */
+
+/* ---------- 我的 → 皮肤中心 选择器 ---------- */
+.skins{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-top:12px}
+.skin{display:flex;align-items:center;gap:10px;padding:8px 9px 8px 8px;text-align:left;
+  border:1px solid var(--line);border-radius:var(--r-sm);background:var(--card);color:var(--ink2);
+  font-family:inherit;cursor:pointer;
+  transition:border-color .16s,background .16s,transform .16s,box-shadow .16s}
+.skin:hover{border-color:var(--line-strong);background:var(--card-2);transform:translateY(-1px)}
+.skin.on{border-color:var(--accent);box-shadow:var(--sh-accent);color:var(--ink)}
+.skin-prev{position:relative;flex:0 0 auto;width:46px;height:46px;border-radius:11px;overflow:hidden;
+  background:linear-gradient(150deg,var(--sp),var(--spd));border:1px solid var(--line-soft);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.55)}
+.skin-prev:before{content:"";position:absolute;inset:0;
+  background:
+    radial-gradient(58% 58% at 14% 10%, var(--sb1), transparent 72%),
+    radial-gradient(54% 54% at 88% 84%, var(--sb2), transparent 74%)}
+.skin-prev:after{content:"";position:absolute;left:7px;bottom:7px;width:15px;height:15px;border-radius:50%;
+  background:var(--sa);box-shadow:0 2px 7px -3px rgba(0,0,0,.45)}
+.skin-txt{min-width:0}
+.skin-name{display:block;font-size:13px;font-weight:600;line-height:1.3;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.skin.on .skin-name:after{content:"✓";margin-left:5px;color:var(--accent);font-weight:700}
+.skin-desc{display:block;font-size:11px;color:var(--ink3);margin-top:2px;line-height:1.35}
+
+/* ---------- 1. 宣纸 ---------- */
+[data-skin="paper"]{
+  --paper:#f5efe2; --paper-deep:#ece3d2;
+  --accent:#b8452f; --accent-hi:#d0593f; --accent-deep:#94331f;
+  --accent-soft:rgba(184,69,47,.12);
+  --sh-accent:0 10px 24px -12px rgba(184,69,47,.52), inset 0 1px 0 rgba(255,255,255,.34);
+  --glow-1:rgba(255,240,214,.92); --glow-2:rgba(248,222,196,.78);
+}
+[data-skin="paper"] body:before{background-image:
+  radial-gradient(46% 44% at 10% 6%, rgba(228,152,96,.34), transparent 70%),
+  radial-gradient(42% 40% at 92% 2%, rgba(198,122,86,.24), transparent 72%),
+  radial-gradient(48% 46% at 78% 90%, rgba(162,132,79,.20), transparent 74%),
+  radial-gradient(40% 42% at 4% 92%, rgba(124,92,62,.14), transparent 74%)}
+[data-theme="dark"][data-skin="paper"]{
+  --paper:#151210; --paper-deep:#100e0c;
+  --accent:#e2846a; --accent-hi:#f09c80; --accent-deep:#c6674f;
+  --accent-soft:rgba(226,132,106,.18);
+  --sh-accent:0 12px 28px -14px rgba(226,132,106,.55), inset 0 1px 0 rgba(255,255,255,.22);
+  --glow-1:rgba(255,170,110,.2); --glow-2:rgba(210,140,90,.16);
+}
+
+/* ---------- 2. 青玉 ---------- */
+[data-skin="jade"]{
+  --paper:#e3efe9; --paper-deep:#d5e6dd;
+  --accent:#1a7f63; --accent-hi:#27a081; --accent-deep:#12634c;
+  --accent-soft:rgba(26,127,99,.14);
+  --sh-accent:0 10px 24px -12px rgba(26,127,99,.5), inset 0 1px 0 rgba(255,255,255,.34);
+  --glow-1:rgba(150,240,205,.92); --glow-2:rgba(150,205,255,.7);
+}
+[data-skin="jade"] body:before{background-image:
+  radial-gradient(46% 44% at 10% 6%, rgba(96,206,160,.55), transparent 70%),
+  radial-gradient(42% 40% at 92% 2%, rgba(86,160,236,.42), transparent 72%),
+  radial-gradient(48% 46% at 78% 90%, rgba(178,222,132,.42), transparent 74%),
+  radial-gradient(40% 42% at 4% 92%, rgba(120,196,196,.38), transparent 74%)}
+[data-theme="dark"][data-skin="jade"]{
+  --paper:#08161a; --paper-deep:#050f13;
+  --accent:#43c8a2; --accent-hi:#5adcb6; --accent-deep:#2ea284;
+  --accent-soft:rgba(67,200,162,.18);
+  --sh-accent:0 12px 28px -14px rgba(67,200,162,.52), inset 0 1px 0 rgba(255,255,255,.2);
+  --glow-1:rgba(70,220,180,.22); --glow-2:rgba(80,160,255,.18);
+}
+
+/* ---------- 3. 暮山 ---------- */
+[data-skin="dusk"]{
+  --paper:#ebe9f7; --paper-deep:#e0ddf0;
+  --accent:#6c5ce0; --accent-hi:#8577ee; --accent-deep:#5446bd;
+  --accent-soft:rgba(108,92,224,.14);
+  --sh-accent:0 10px 24px -12px rgba(108,92,224,.55), inset 0 1px 0 rgba(255,255,255,.34);
+  --glow-1:rgba(196,186,255,.9); --glow-2:rgba(255,186,226,.72);
+}
+[data-skin="dusk"] body:before{background-image:
+  radial-gradient(46% 44% at 12% 6%, rgba(138,118,244,.5), transparent 70%),
+  radial-gradient(42% 40% at 92% 4%, rgba(255,124,196,.4), transparent 72%),
+  radial-gradient(48% 46% at 78% 90%, rgba(96,150,246,.4), transparent 74%),
+  radial-gradient(40% 42% at 4% 92%, rgba(186,136,255,.42), transparent 74%)}
+[data-theme="dark"][data-skin="dusk"]{
+  --paper:#0d0b1a; --paper-deep:#080613;
+  --accent:#9b8bff; --accent-hi:#b2a4ff; --accent-deep:#7d6ae0;
+  --accent-soft:rgba(155,139,255,.18);
+  --sh-accent:0 12px 28px -14px rgba(155,139,255,.55), inset 0 1px 0 rgba(255,255,255,.24);
+  --glow-1:rgba(120,100,255,.26); --glow-2:rgba(255,110,190,.2);
+}
 </style>
 </head>
 <body>
