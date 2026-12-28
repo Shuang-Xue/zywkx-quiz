@@ -83,7 +83,10 @@ function normalizeSettings(raw){
       return v;
     })(),
     markTopic: (typeof s.markTopic === "string") ? s.markTopic : "",
-    markSort: (s.markSort === "no") ? "no" : "recent"
+    markSort: (s.markSort === "no") ? "no" : "recent",
+    /* v3.8.7 长列表分段渲染：已展开的条数随账号同步，未设置时按 50 条首屏 */
+    wrongLimit: (Number(s.wrongLimit) >= WRONG_PAGE) ? Number(s.wrongLimit) : WRONG_PAGE,
+    markLimit: (Number(s.markLimit) >= WRONG_PAGE) ? Number(s.markLimit) : WRONG_PAGE
   };
 }
 
@@ -577,16 +580,22 @@ async function enterApp(session){
   try{ localStorage.setItem(KEY, JSON.stringify(serializeState())); }catch(e){}
   currentUser = user;
   renderUser();
-  await syncOnLogin();
+  // v3.8.7：先渲染界面再后台同步。原来 await syncOnLogin() 会把人挡在登录框前
+  // 等 0.6~1.5 秒接口；现在界面立刻出现，进度同步完成后再刷一次。
+  hideAuth();
+  render();
+  startRestTimer();
+  try{ console.log("[perf] 首屏已渲染，云端同步转后台"); }catch(e){}
+  Promise.resolve(syncOnLogin()).then(function(){
+    render();
+    try{ console.log("[perf] 云端同步完成，界面已刷新"); }catch(e){}
+  }).catch(function(){});
   if(typeof refreshAiStatus === "function"){
     refreshAiStatus().then(function(){
       try{ console.log("[ai] 公共通道可用=" + (AI_DEFAULT && AI_DEFAULT.available)); }catch(e){}
       if(st.tab === "practice" || st.tab === "me") render();
     });
   }
-  hideAuth();
-  render();
-  startRestTimer();
   setTimeout(function(){
     if(needNickname()){ openNick(true); }
     else if(maybePromptPasswordChange()){ }
@@ -606,6 +615,14 @@ async function enterApp(session){
   });
 })();
 
+/* v3.8.7：切回标签页拉云端进度做节流，60 秒内不重复请求 */
+var lastPullAt = 0;
 document.addEventListener("visibilitychange", function(){
-  if(document.visibilityState === "visible" && currentUser) pullRemote();
+  if(document.visibilityState !== "visible" || !currentUser) return;
+  if(Date.now() - lastPullAt < 60000){
+    try{ console.log("[perf] 切回标签页未满 60 秒，跳过云端拉取"); }catch(e){}
+    return;
+  }
+  lastPullAt = Date.now();
+  pullRemote();
 });

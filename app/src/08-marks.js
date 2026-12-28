@@ -16,6 +16,38 @@ function markIds(){
   });
   return ids;
 }
+/* ---------- 长列表分段渲染（v3.8.7）----------
+   错题本 / 收藏夹原来一次性 innerHTML 全量输出，几百条时单次渲染 270ms+，
+   并同时生成几百个毛玻璃节点。改成分段：先渲染 WRONG_PAGE 条，
+   点「加载更多」再追加，筛选/排序变化时计数归零。 */
+var WRONG_PAGE = 50;
+function pagedList(ids, limit, itemHTML){
+  var n = Math.min(ids.length, Math.max(WRONG_PAGE, Number(limit) || WRONG_PAGE));
+  var out = [];
+  for(var i = 0; i < n; i++){
+    var h = itemHTML(ids[i]);
+    if(h) out.push(h);
+  }
+  var more = "";
+  if(ids.length > n){
+    more = '<div class="more-wrap"><button class="btn ghost" id="btnMoreList">加载更多（还有 '
+         + (ids.length - n) + ' 题）</button></div>';
+  }
+  try{ console.log("[perf] 列表渲染 " + n + "/" + ids.length + " 条"); }catch(e){}
+  return { html: out.join(""), more: more };
+}
+function bindMoreList(){
+  var b = document.getElementById("btnMoreList");
+  if(!b) return;
+  b.addEventListener("click", function(){
+    var cfg = st.settings || {};
+    cfg.wrongLimit = (Number(cfg.wrongLimit) || WRONG_PAGE) + WRONG_PAGE;
+    cfg.markLimit = (Number(cfg.markLimit) || WRONG_PAGE) + WRONG_PAGE;
+    try{ console.log("[perf] 加载更多 -> " + cfg.wrongLimit + " 条/页"); }catch(e){}
+    save(); render();
+  });
+}
+
 function toggleMark(id){
   if(!byId.has(id)) return;
   if(st.marks[id]){
@@ -56,25 +88,26 @@ function marksHTML(){
   if(!ids.length){
     return head + filter + '<div class="card"><div class="empty">这个板块还没有收藏</div></div>';
   }
-  var list = ids.map(function(id){
+  var list = pagedList(ids, cfg.markLimit, function(id){
     var q = byId.get(id);
     var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
     return '<details class="witem" data-id="' + id + '"><summary>'
       + '<span class="qs"><span class="no">题库 ' + q.no + '</span>'
       + esc(stem.slice(0, 40)) + (stem.length > 40 ? "…" : "") + '</span>'
       + '<span class="arw">›</span></summary></details>';
-  }).join("");
-  return head + filter + list;
+  });
+  return head + filter + list.html + list.more;
 }
 function bindMarks(){
+  bindMoreList();
   var p = document.getElementById("btnMarkPractice");
   if(p) p.addEventListener("click", startMarked);
   var e = document.getElementById("btnMarkExport");
   if(e) e.addEventListener("click", exportMarks);
   var mt = document.getElementById("markTopic");
-  if(mt) mt.addEventListener("change", function(){ st.settings.markTopic = mt.value; save(); render(); });
+  if(mt) mt.addEventListener("change", function(){ st.settings.markTopic = mt.value; st.settings.markLimit = WRONG_PAGE; save(); render(); });
   var ms = document.getElementById("markSort");
-  if(ms) ms.addEventListener("change", function(){ st.settings.markSort = ms.value; save(); render(); });
+  if(ms) ms.addEventListener("change", function(){ st.settings.markSort = ms.value; st.settings.markLimit = WRONG_PAGE; save(); render(); });
   var c = document.getElementById("btnMarkClear");
   if(c) c.addEventListener("click", function(){
     if(!Object.keys(st.marks || {}).length) return;
@@ -261,8 +294,8 @@ function wrongHTML(){
     return head + filter + '<div class="card"><div class="empty">这个板块暂时还没有错题</div></div>';
   }
 
-  // 折叠内容按需渲染：只输出 summary，正文在展开时插入
-  var list = ids.map(function(id){
+  // 折叠内容按需渲染：只输出 summary，正文在展开时插入；列表本身分段渲染
+  var list = pagedList(ids, cfg.wrongLimit, function(id){
     var q = byId.get(id), m = st.mistakes[id] || {};
     if(!q) return "";
     var tag = m.passed ? '<span class="wtag pass">不会</span>' : '<span class="wtag wrong">答错</span>';
@@ -271,8 +304,8 @@ function wrongHTML(){
     return '<details class="witem" data-id="' + id + '"><summary>' + tag + cnt
          + '<span class="qs">' + esc(stem.slice(0, 46)) + (stem.length > 46 ? "…" : "") + '</span>'
          + '<span class="arw">›</span></summary></details>';
-  }).join("");
-  return head + filter + list;
+  });
+  return head + filter + list.html + list.more;
 }
 
 function witemBody(id){

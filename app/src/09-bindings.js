@@ -38,6 +38,7 @@ function bindEnd(){
   if(g) g.addEventListener("click", function(){ st.tab = "wrong"; save(); render(); });
 }
 function bindWrong(){
+  bindMoreList();
   var a = document.getElementById("btnReviewAll");
   if(a) a.addEventListener("click", startReview);
   var c = document.getElementById("btnClear");
@@ -47,11 +48,15 @@ function bindWrong(){
 
   var tp = document.getElementById("wTopic");
   if(tp) tp.addEventListener("change", function(){
-    st.settings.wrongTopic = tp.value; save(); render();
+    st.settings.wrongTopic = tp.value;
+    st.settings.wrongLimit = WRONG_PAGE;   // 筛选变化后回到首屏条数
+    save(); render();
   });
   var so = document.getElementById("wSort");
   if(so) so.addEventListener("change", function(){
-    st.settings.wrongSort = so.value; save(); render();
+    st.settings.wrongSort = so.value;
+    st.settings.wrongLimit = WRONG_PAGE;
+    save(); render();
   });
 
   // 展开时才生成正文，避免一次性构建上千节点

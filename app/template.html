@@ -7,6 +7,8 @@
 <meta http-equiv="Cache-Control" content="no-cache, must-revalidate">
 <meta http-equiv="Pragma" content="no-cache">
 <title>医学题库 · 抽题练习</title>
+<link rel="icon" href="data:,">
+<link rel="manifest" href="./manifest.json">
 <style>
 :root{
   /* 液态玻璃 —— 冷调极光底色 + 半透明磨砂面板 + 白色高光描边 */
@@ -781,9 +783,12 @@ body:before{
     radial-gradient(42% 40% at 90% 4%, rgba(78,138,255,.92), transparent 72%),
     radial-gradient(48% 46% at 80% 88%, rgba(78,214,176,.78), transparent 72%),
     radial-gradient(40% 42% at 6% 90%, rgba(168,120,255,.72), transparent 74%);
-  filter:blur(48px) saturate(160%);
-  transform:scale(1.12);
-  animation:aurora 34s ease-in-out infinite alternate;
+  /* v3.8.7 性能：全屏 blur(48px) + 无限 aurora 每帧都会强制所有毛玻璃层重采样，
+     实测让 GPU 进程常驻 130%~180% CPU。radial-gradient 本身边缘已足够柔和，
+     去掉滤镜与动画后观感几乎不变，静置 GPU 占用回到 0。 */
+  filter:none;
+  transform:none;
+  animation:none;
 }
 body:after{
   content:"";position:fixed;inset:0;pointer-events:none;z-index:0;
@@ -794,12 +799,11 @@ body:after{
   50%{transform:scale(1.2) translate3d(-2.4%,1.8%,0) rotate(6deg)}
   100%{transform:scale(1.14) translate3d(2.2%,-2%,0) rotate(-5deg)}
 }
+/* v3.8.7：动画已停用，仅在系统「减少动态效果」时也不会有残留成本 */
 
 /* ---------- 玻璃表面统一配方 ---------- */
 .stat,.card,.witem,.bank,.auth-card,.modal-card,
 .tabs,.aiout,.ex,.m-tip,.auth-note,.exam-timer,.exambar,.aiquota{
-  -webkit-backdrop-filter:var(--blur);
-  backdrop-filter:var(--blur);
   position:relative;
 }
 /* 顶部高光：一条从左上扫到右下的白色细线，模拟玻璃边缘反光 */
@@ -891,11 +895,11 @@ h1{letter-spacing:.01em}
 .opt.no{background:var(--danger-soft);border-color:var(--danger);box-shadow:0 0 0 1px var(--danger) inset}
 .opt.sel .l,.opt.ok .l,.opt.no .l{box-shadow:0 6px 14px -8px rgba(0,0,0,.5),inset 0 1px 0 rgba(255,255,255,.4)}
 .opt.pad{box-shadow:0 0 0 2px var(--accent),0 0 0 6px rgba(224,83,63,.16)}
-.pill{background:var(--sunk);border:1px solid var(--line-soft);border-radius:8px;backdrop-filter:blur(8px)}
+.pill{background:var(--sunk);border:1px solid var(--line-soft);border-radius:8px}
 .pill.hot{background:var(--accent-soft);border-color:rgba(224,83,63,.34);color:var(--accent)}
 .pill.fast{background:var(--warn-soft);color:#a86a12}
 .pill.combo{background:linear-gradient(135deg,rgba(255,196,110,.92),rgba(255,150,130,.92));color:#7a2c17}
-.offtag{background:var(--gold-soft);border-color:rgba(216,172,90,.42);border-radius:9px;backdrop-filter:blur(8px)}
+.offtag{background:var(--gold-soft);border-color:rgba(216,172,90,.42);border-radius:9px}
 
 /* ---------- 按钮 ---------- */
 .btn{border-radius:var(--r-sm);letter-spacing:.01em}
@@ -912,7 +916,6 @@ h1{letter-spacing:.01em}
   border-color:var(--line);
   color:var(--ink2);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.62);
-  backdrop-filter:var(--blur);
 }
 .btn.ghost:hover{background:var(--glass-strong);border-color:var(--glass-hi);color:var(--ink)}
 .btn.green{background:linear-gradient(180deg,#3fc79a,var(--green));box-shadow:0 10px 24px -14px rgba(15,154,114,.9),inset 0 1px 0 rgba(255,255,255,.32)}
@@ -921,7 +924,6 @@ h1{letter-spacing:.01em}
 .searchbtn,.bku,.aichips button,.goal-opts button,.rl-row .go,.sheet button,.code-btn,.syncbtn,.fb-pick{
   background:var(--glass);
   border-color:var(--line);
-  backdrop-filter:blur(14px);
 }
 .searchbtn:hover,.bku:hover,.aichips button:hover,.goal-opts button:hover,.rl-row .go:hover,.sheet button:hover,.code-btn:hover:not(:disabled){
   background:var(--glass-strong);
@@ -938,7 +940,6 @@ h1{letter-spacing:.01em}
   background:var(--glass);
   border:1px solid var(--line);
   border-radius:var(--r-sm);
-  backdrop-filter:blur(14px);
   box-shadow:inset 0 1px 0 rgba(255,255,255,.55);
 }
 .input:focus,.m-nick-input:focus,.fb-ta:focus,.fb-contact:focus,.aifield input:focus,.aifield select:focus{
@@ -983,8 +984,6 @@ h1{letter-spacing:.01em}
 /* ---------- 浮层：登录 / 弹窗 / 吐司 ---------- */
 .auth{
   background:rgba(255,255,255,.12);
-  -webkit-backdrop-filter:saturate(170%) blur(10px);
-  backdrop-filter:saturate(170%) blur(10px);
 }
 .auth-card{
   background:linear-gradient(157deg,var(--card-top),var(--card) 58%);
@@ -1031,7 +1030,7 @@ h1{letter-spacing:.01em}
 
 /* ---------- 深色下的玻璃修正 ---------- */
 [data-theme="dark"] body{background:var(--paper)}
-[data-theme="dark"] body:before{opacity:.4;filter:blur(66px) saturate(112%)}
+[data-theme="dark"] body:before{opacity:.4}
 [data-theme="dark"] body:after{background:linear-gradient(180deg,rgba(255,255,255,.05),rgba(255,255,255,0) 46%,rgba(0,0,0,.24))}
 [data-theme="dark"] .card,[data-theme="dark"] .stat,[data-theme="dark"] .witem,[data-theme="dark"] .bank,
 [data-theme="dark"] .modal-card,[data-theme="dark"] .auth-card{
@@ -1095,7 +1094,7 @@ h1{letter-spacing:.01em}
   border:1px solid rgba(224,83,63,.28);
   box-shadow:var(--sh-1),0 0 0 1px rgba(96,120,170,.05);
   -webkit-backdrop-filter:var(--blur);
-  backdrop-filter:var(--blur);
+  backdrop-filter:blur(14px);
   transition:background .42s ease,border-color .42s ease,box-shadow .42s ease;
 }
 .gl-cap.up .gl-liq{transform-origin:center bottom}  /* 向上滑：从底边拉长 */
@@ -1159,8 +1158,6 @@ h1{letter-spacing:.01em}
   position:absolute;inset:0;border-radius:999px;overflow:hidden;
   background:rgba(116,136,176,.22);border:1px solid rgba(96,120,170,.24);
   box-shadow:inset 0 1px 3px rgba(30,50,90,.12);
-  -webkit-backdrop-filter:saturate(170%) blur(10px);
-  backdrop-filter:saturate(170%) blur(10px);
   transition:background .3s ease,border-color .3s ease;
 }
 .switch i:after{display:none}                     /* 旧旋钮让位给可拉伸的 b */
@@ -1254,10 +1251,28 @@ h1{letter-spacing:.01em}
 @media (max-width:640px){
   .card{border-radius:22px;padding:17px 15px 19px}
   .opt{border-radius:14px}
-  .tabs{-webkit-backdrop-filter:saturate(170%) blur(16px);backdrop-filter:saturate(170%) blur(16px)}
-  body:before{filter:blur(34px) saturate(120%)}
   .modal-card,.auth-card{border-radius:22px}
 }
+
+/* ============================================================
+   v3.8.7 · GPU 降载（Edge 卡顿修复）
+   背景改为完全静止（无 blur 滤镜、无 aurora 动画），毛玻璃只保留
+   顶部页签一处常驻；卡片/按钮/输入框/标签改用半透明白底，
+   观感接近原玻璃但合成器不需要每帧重新模糊。
+   ============================================================ */
+.tabs{
+  -webkit-backdrop-filter:saturate(150%) blur(12px);
+  backdrop-filter:saturate(150%) blur(12px);
+}
+/* 登录遮罩打开时，底层主界面不再参与渲染与样式计算（原来两层全屏同时绘制） */
+.auth:not([hidden]) ~ .wrap{visibility:hidden}
+/* 长列表分段渲染：屏幕外的错题/收藏卡片跳过绘制与样式计算 */
+#view .witem{
+  content-visibility:auto;
+  contain-intrinsic-size:auto 58px;
+}
+.more-wrap{display:flex;justify-content:center;padding:14px 0 6px}
+.more-wrap .btn{min-width:210px}
 </style>
 </head>
 <body>

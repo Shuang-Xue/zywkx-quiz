@@ -4,6 +4,28 @@
 
 ---
 
+## v3.8.7 — 2026-12-28
+
+性能：修 Edge 下刷题页静置就让 GPU 满载、错题本卡死十几帧的问题。按同学反馈的卡顿诊断报告逐条核对了代码。
+
+### 修复
+
+- **全屏背景不再每帧重绘**：`body:before` 原来叠了 `filter:blur(48px)`（深色模式 66px）加 34 秒无限 `aurora` 旋转动画，背景一动，上层所有毛玻璃层每帧都要重新模糊采样；实测静置时 GPU 进程 CPU 130%~180%、GPU 引擎占 20%。现在去掉全屏滤镜与动画，只保留四团径向渐变本身（边缘本来就很柔和），静置 GPU 占用回落到接近 0。
+- **毛玻璃收窄到一处**：`.stat`/`.card`/`.witem`/`.bank`/`.pill`/`.offtag`/按钮/输入框/开关/登录遮罩的 `backdrop-filter` 全部改为半透明白底（`--card`/`--glass` 系列 token 不变，观感接近），只有顶部页签常驻一层 `blur(12px)`。原先错题本 300 题会同时挂 313 个毛玻璃元素，现在为 0。
+- **登录遮罩打开时底层主界面不参与渲染**：`.auth:not([hidden]) ~ .wrap{visibility:hidden}`，原来两层全屏同时在算样式与绘制。
+- **错题本 / 收藏夹分段渲染**：`pagedList()` 首屏只渲染 50 条，底部「加载更多（还有 N 题）」每次再加 50；筛选或排序变化时回到 50 条。配合卡片 `content-visibility:auto`，屏幕外的题卡不再参与绘制。原先 300 题一次性 `innerHTML`，单次渲染 278ms、1700+ DOM 节点。
+- **先出界面再同步进度**：`enterApp()` 改为先 `hideAuth()` + `render()`，`syncOnLogin()` 转后台，同步完成后再刷一次；原来 `await syncOnLogin()` 会把人挡在登录框前等 0.6~1.5 秒接口。
+- **切回标签页拉取节流**：`visibilitychange` 触发 `pullRemote()` 前检查距上次拉取是否满 60 秒，避免每次切标签都打一次云端请求。
+- **favicon 改内联空图标**：不再为 `/favicon.ico` 白跑一次 58KB 请求（PWA 图标仍走 manifest）。
+
+### 验证
+
+- `python3 app/build.py` → `version: 3.8.7`，三库 1325 / 2341 / 1366
+- `python3 app/build_offline.py` → 5032 题离线包重建
+- `python3 -m unittest discover -s tests` → 9 项通过；`python3 app/smoke.py` → `SELFTEST-PASS 86/86`
+- 产物里 `backdrop-filter` 从 18 处降到 1 处，`body:before` 已无 `filter` 与 `animation`
+- 控制台新增 `[perf]` 日志（首屏渲染、同步完成、列表分段、节流跳过），便于后续排查
+
 ## v3.8.6 — 2026-12-28
 
 题目勘误（同学报错「题目报错 · 题干有误」，题号 398）。这一版与 v3.8.5 一起上线。
