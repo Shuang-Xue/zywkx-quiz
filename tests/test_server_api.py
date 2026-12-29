@@ -327,6 +327,12 @@ class ServerApiTest(unittest.TestCase):
         st, body = a.post("/api/user/doubt", {"bank": "waike"})
         self.assertEqual(st, 400, body)
 
+        # 虚构题库名要被白名单挡住，避免刷进后台统计
+        st, body = a.post("/api/user/doubt", {"bank": "fake_bank", "qid": 1})
+        self.assertEqual(st, 400, body)
+        st, body = a.post("/api/user/doubt", {"bank": "waike@疮疡", "qid": 1})
+        self.assertEqual(st, 200, body)
+
         # 同一题被两个账号质疑 → 合成一条：2 人 2 次
         # 重复上报（同账号同题同天）走服务端去重：返回 200 + duplicate，但不写库、不计数，
         # 这样脚本刷接口既不会灌爆表，也刷不动后台排行。
@@ -350,18 +356,20 @@ class ServerApiTest(unittest.TestCase):
 
         st, body = self.admin.get("/api/admin/doubts")
         self.assertEqual(st, 200, body)
-        self.assertEqual(body["total"], 2, body)
-        self.assertEqual(body["rows"], 3, body)
+        # waike:12（2 人）、neike_xt:900（1 人）、waike@疮疡:1（分库也应被接收）
+        self.assertEqual(body["total"], 3, body)
+        self.assertEqual(body["rows"], 4, body)
         top = body["items"][0]
         self.assertEqual((top["bank"], top["qid"], top["count"]), ("waike", "12", 2), top)
         self.assertEqual(top["userCount"], 2, top)
         self.assertEqual(len(top["users"]), 2, top)
         self.assertTrue(top["reasons"], top)
-        self.assertEqual(body["banks"][0], {"bank": "waike", "count": 1}, body["banks"])
+        self.assertIn({"bank": "waike", "count": 1}, body["banks"])
+        self.assertIn({"bank": "waike@疮疡", "count": 1}, body["banks"])
         # 时间窗口之外查不到（1 天前的数据不该出现）
         st, body = self.admin.get("/api/admin/doubts?days=1")
         self.assertEqual(st, 200, body)
-        self.assertEqual(body["total"], 2, body)
+        self.assertEqual(body["total"], 3, body)
 
 
 if __name__ == "__main__":

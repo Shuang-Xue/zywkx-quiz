@@ -326,7 +326,9 @@ async function pushNow(silent, force){
           }catch(e2){ useLocal = false; }
           if(!useLocal){
             applyRemoteState(remote);
-            return;
+            // 返回「采用云端」而不是 undefined：syncNow() 据此提示，别再说成「已同步到服务器」。
+            try{ console.log("[sync] 409 冲突，用户选择采用云端进度 rev=" + (Number(remote.rev) || 0)); }catch(e3){}
+            return "adopted";
           }
         }
         // 以冲突响应里的云端版本号为新基数直接覆盖
@@ -339,13 +341,14 @@ async function pushNow(silent, force){
         throw e;
       }
     }
-    if(!saved) return;
+    if(!saved) return "skipped";
     persistLocal();
     retryCount = 0;
     if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
     setSync("saved");
     syncBlocked = false;
     lastSyncAt = Number(st.updatedAt) || 0;
+    return "saved";
   }catch(e){
     if(handleSessionExpired(e)) return;
     setSync("error");
@@ -398,8 +401,14 @@ async function syncNow(){
   if(_sb) _sb.classList.add("busy");
   setSync("saving", "同步中…");
   try{
-    await pushNow(false);
+    var outcome = await pushNow(false);
+    if(outcome === "adopted"){
+      // 409 冲突时用户选了「采用云端进度」：云端没被覆盖，别提示「已同步到服务器」
+      toast("已采用云端进度");
+      return;
+    }
     if(syncState !== "saved") throw new Error("push-failed");
+    try{ console.log("[sync] 手动同步完成 rev=" + (Number(st.rev) || 0)); }catch(e4){}
     toast("已同步到服务器");
     pullRemote();          // 顺带检查服务器是否有更新版本
   }catch(e){

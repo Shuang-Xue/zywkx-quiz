@@ -374,6 +374,15 @@ _DOUBT_MUTEX = threading.Lock()
 _DOUBT_SEEN = {}                 # {(day, username, bank, qid): 1}
 _DOUBT_COUNT = {}                # {(day, username): n}
 _DOUBT_VERDICTS = {"bad": 1}
+# 题库白名单：分库 id 形如「父库@分库名」，所以按 @ 前的前缀校验。
+# 新增题库时（app/build.py 的 BANKS）要把 id 加进来，否则后台会拒收该库的质疑。
+_DOUBT_BANKS = ("waike", "neike_xt")
+
+
+def ai_doubt_bank_ok(bank):
+    return str(bank or "").split("@", 1)[0] in _DOUBT_BANKS
+
+
 try:
     _DOUBT_DAILY = max(1, int(os.environ.get("ZYWKX_DOUBT_DAILY") or 60))
 except Exception:
@@ -1387,20 +1396,30 @@ class AppHandler(SimpleHTTPRequestHandler):
         """写接口的同源校验。
 
         Cookie 是 SameSite=Lax（跨站 POST 本来就带不上），这里是第二道：
-        浏览器发来的 Origin 与 Host 不一致就拒。Origin 缺失（命令行/脚本）或为 null
-        （沙箱 iframe）时放行，避免误伤预览环境与接口调用。
+        浏览器发来的 Origin 与 Host 不一致就拒。Origin 缺失（命令行/脚本）时放行；
+        Origin 为 null 只在预览环境放行（沙箱 iframe），生产按跨站处理。
         """
         origin = (self.headers.get("Origin") or "").strip()
-        if not origin or origin == "null":
+        if not origin:
             return False
+        if origin == "null":
+            # Origin: null 光凭浏览器就能造（<iframe sandbox>、data: URL），
+            # 只在预览环境放行，生产环境按跨站处理。
+            if PREVIEW_MODE:
+                return False
+            print("[security] 拒绝 Origin: null 的写请求")
+            return True
         try:
             o = urlparse(origin)
         except Exception:
             return True
-        host = (self.headers.get("Host") or "").strip()
+        # Host 比较：反代会改写 Host（X-Forwarded-Host 才是对外域名），
+        # 域名本身也不区分大小写，两者都要照顾，否则合法同源请求会被误判成 403。
+        host = (self.headers.get("X-Forwarded-Host") or "").split(",")[0].strip() \
+            or (self.headers.get("Host") or "").strip()
         if not host:
             return True
-        if o.netloc == host:
+        if o.netloc.lower() == host.lower():
             return False
         print("[security] 跨站写请求被拒 origin=%s host=%s" % (o.netloc[:80], host[:80]))
         return True
@@ -1434,14 +1453,24 @@ class AppHandler(SimpleHTTPRequestHandler):
         except Exception:
             is_proxy = False
         if is_proxy:
-            for h in ("X-Forwarded-For", "X-Real-IP"):
-                raw = (self.headers.get(h) or "").split(",")[0].strip()
-                if not raw:
-                    continue
+            # X-Real-IP 由代理覆盖写入，先信它。
+            raw = (self.headers.get("X-Real-IP") or "").split(",")[0].strip()
+            if raw:
                 try:
                     return str(ipaddress.ip_address(raw))
                 except Exception:
+                    pass
+            # X-Forwarded-For 有的代理是「追加」而不是覆盖，最左边那一项客户端能自己伪造，
+            # 所以从右往左找第一个不是内网/本机的地址（最右边是最近一跳代理写的）。
+            hops = [x.strip() for x in (self.headers.get("X-Forwarded-For") or "").split(",") if x.strip()]
+            for raw in reversed(hops):
+                try:
+                    ip = ipaddress.ip_address(raw)
+                except Exception:
                     continue
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_unspecified:
+                    continue
+                return str(ip)
         return peer
 
     def list_directory(self, path):
@@ -1486,6 +1515,14 @@ class AppHandler(SimpleHTTPRequestHandler):
                     raise ApiError(503, "公共 AI 通道未配置，请在「我的」填写自己的 API")
                 target = {"endpoint": cfg["endpoint"], "key": cfg["key"],
                           "model": cfg["model"], "temperature": cfg["temperature"]}
+                # 额度预检：必须在发上游请求之前。扣额度放在「连上上游之后」是为了
+                # 避免连接超时白扣次数，但那样超额账号仍能先把请求打到付费上游、
+                # 等连上才被 429，钱照花。这里先挡一道，真正消耗额度的仍是后面那次原子扣减。
+                info = ai_usage_info(user["username"], cfg["daily_limit"])
+                if info["left"] <= 0:
+                    print("[ai.relay] 公共额度已用完 user=%s used=%s/%s，未发起上游请求"
+                          % (user["username"], info["used"], info["dailyLimit"]))
+                    raise ApiError(429, "今日 AI 解析体验额度已用完")
             payload = {
                 "model": target["model"],
                 "stream": True,
@@ -1617,6 +1654,9 @@ class AppHandler(SimpleHTTPRequestHandler):
             qid = str(body.get("qid") if body.get("qid") is not None else "").strip()[:20]
             if not bank or not qid:
                 raise ApiError(400, "缺少题库或题号")
+            if not ai_doubt_bank_ok(bank):
+                print("[doubt] 未知题库，已拒绝 bank=%s user=%s" % (bank[:40], row["username"]))
+                raise ApiError(400, "未知题库")
             no = str(body.get("no") if body.get("no") is not None else "").strip()[:20]
             # 结论只允许已知枚举，避免把任意字符串写进后台面板
             verdict = str(body.get("verdict") or "bad").strip()[:20]

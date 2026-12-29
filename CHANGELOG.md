@@ -4,6 +4,23 @@
 
 ---
 
+## v3.9.8 — 2026-12-29
+
+### 安全
+- **公共 AI 额度预检**（`server.py` 的 `POST /api/ai/proxy`）：v3.9.6 把 `ai_usage_consume()` 挪到「连上上游之后」是为了不白扣次数，但漏了请求前预检——额度已满的账号仍会先把完整请求发给付费上游、等连上才发现扣不到额度并回 429，钱照花。现在在发请求前先查 `ai_usage_info()`，`left <= 0` 直接 429 并打一条 `[ai.relay] 公共额度已用完`；真正扣减仍是后面那次原子操作。
+- **`Origin: null` 不再一律放行**（`bad_origin()`）：`<iframe sandbox>` 和 `data:` URL 都能发 `Origin: null`，任意第三方页面都能借此通过校验。现在只有 `PREVIEW_MODE`（沙箱预览）放行，生产按跨站拒绝。
+- **同源校验的 Host 比较**：优先用 `X-Forwarded-Host`（反代会改写 `Host`），并做小写比较，避免反代后合法写请求被误判 403。
+- **`client_ip()` 取真实 IP 的顺序**：先信 `X-Real-IP`（代理覆盖写入）；`X-Forwarded-For` 改为从右往左找第一个非内网/本机地址——原来取最左那一项，代理「追加」该头时客户端能自己伪造首个 IP 绕过登录限速。
+- **`POST /api/user/doubt` 题库白名单**：`bank` 只接受 `waike` / `neike_xt`（分库按 `@` 前的前缀判断，见 `_DOUBT_BANKS`），虚构库名直接 400，避免已登录账号每天写 60 条垃圾记录污染后台列表。新增题库时要同步这个元组。
+
+### 修复
+- **手动同步的 409 文案**（`app/src/10-cloud.js`）：`pushNow()` 在冲突时用户选「取消（采用云端进度）」的路上原来直接 `return`，`syncNow()` 只看 `syncState === "saved"`，于是弹出「已同步到服务器」——实际本地覆盖并未发生。现在 `pushNow()` 返回 `"adopted"` / `"saved"` / `"skipped"`，`syncNow()` 对 `"adopted"` 提示「已采用云端进度」。
+
+### 说明
+- 未改的部分：`ai_own_target()` 仍允许 `http://` 自建端点（学生自建网关可能是 http，内网/本机已由网段校验 + 禁重定向挡住），DNS 重绑定窗口在注释里已写明；`_AI_USAGE` / `_DOUBT_SEEN` / `_LOGIN_FAILS` 仍是进程内状态；`formsubmit.co` 的 `_captcha: "false"` 属第三方表单服务，换通道才能根治。
+
+---
+
 ## v3.9.7 — 2026-12-29
 
 ### 修复
