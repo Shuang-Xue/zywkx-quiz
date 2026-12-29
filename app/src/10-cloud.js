@@ -84,6 +84,22 @@ function normalizeSettings(raw){
       if(d.getFullYear() !== Number(pp[0]) || d.getMonth() + 1 !== Number(pp[1]) || d.getDate() !== Number(pp[2])) return "";
       return v;
     })(),
+    /* v3.9.0 按题库的考试日：只接受题库 id 作键，值要么是合法日期要么空串 */
+    examDates: (function(){
+      var src = (s.examDates && typeof s.examDates === "object") ? s.examDates : {};
+      var out = {};
+      Object.keys(src).forEach(function(k){
+        if(k.indexOf("@") >= 0) return;
+        var v = String(src[k] == null ? "" : src[k]);
+        if(v === ""){ out[k] = ""; return; }
+        if(!/^\d{4}-\d{2}-\d{2}$/.test(v)) return;
+        var d = new Date(v + "T00:00:00"), pp = v.split("-");
+        if(isNaN(d.getTime())) return;
+        if(d.getFullYear() !== Number(pp[0]) || d.getMonth() + 1 !== Number(pp[1]) || d.getDate() !== Number(pp[2])) return;
+        out[k] = v;
+      });
+      return out;
+    })(),
     markTopic: (typeof s.markTopic === "string") ? s.markTopic : "",
     markSort: (s.markSort === "no") ? "no" : "recent",
     /* v3.8.7 长列表分段渲染：已展开的条数随账号同步，未设置时按 50 条首屏 */

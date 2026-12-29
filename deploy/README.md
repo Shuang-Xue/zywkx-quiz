@@ -153,3 +153,22 @@ sudo certbot --nginx -d your.domain.com
 ## 四、旧进度迁移
 
 用户在旧云端版「我的 → 进度备份 → 导出进度 JSON」保存文件 → 登录新站 → 「我的 → 进度备份 → 导入进度」即可恢复；管理员批量导入账号时把对应学生的账号/初始密码发放给他们。
+
+## 公共 AI 通道的密钥放哪
+
+用户端不含任何 AI 端点/密钥，`/api/ai/explain` 由 `server.py` 代理转发，密钥只留在服务端。两种放置方式，**环境变量优先**：
+
+1. 环境变量：`ZYWKX_AI_ENDPOINT`（如 `https://api.xxx.com/v1`）、`ZYWKX_AI_KEY`、`ZYWKX_AI_MODEL`、`ZYWKX_AI_DAILY_LIMIT`（默认 10）。
+2. 文件：仓库根的 `secrets/ai.env`，每行 `KEY=VALUE`，写上面四个变量名。该目录已进 `.gitignore`（不进 git），并在 `.dockerignore` 里用 `!secrets/**` 保留，因此会随部署包进入镜像。
+
+四行里 endpoint / key / model 缺任意一项即视为「未配置」：`GET /api/ai/status` 返回 `enabled=false`，前端显示「未配置」而不会报错。填好后重启或重新部署即可验证：
+
+```bash
+curl -s http://127.0.0.1:9000/api/ai/status   # 需要带登录 Cookie，未登录会 401
+```
+
+额度按「日期 + 账号」在服务端进程内记账（重启清零），配额用完返回 429。
+
+### 可选：temperature
+
+部分模型只接受固定温度（例如 `moonshotai/kimi-k3.2-flash` 只允许 `1`），所以服务端**默认不带 `temperature` 字段**，走上游默认值。需要固定时在环境变量或 `secrets/ai.env` 里加一行 `ZYWKX_AI_TEMPERATURE=1`。

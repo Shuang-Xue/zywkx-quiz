@@ -25,6 +25,9 @@ desktop.ini
 # 自建服务数据库（勿提交）
 /data/
 
+# 服务端密钥（AI 通道等）：只存在于部署包，不进版本库
+/secrets/
+
 .env
 .env.*
 

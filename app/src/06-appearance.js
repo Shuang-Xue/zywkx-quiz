@@ -47,10 +47,12 @@ function watchSystemTheme(){
   }catch(e){}
 }
 
-function startTopic(topic){
+function startTopic(topic, limit){
   var ids = QS.filter(function(q){ return TOPIC_MAP[q.id] === topic; }).map(function(q){ return q.id; });
   if(!ids.length){ toast("这个板块暂时没有题目"); return; }
-  st.review = {queue: shuffle(ids), total: ids.length, kind: "topic", label: topic, done: 0};
+  var queue = shuffle(ids);
+  if(limit && queue.length > limit) queue = queue.slice(0, limit);
+  st.review = {queue: queue, total: queue.length, kind: "topic", label: topic, done: 0};
   st.tab = "practice";
   clearHist();
   save(); serveNext();

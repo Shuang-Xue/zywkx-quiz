@@ -496,7 +496,7 @@ function renderRadarList(rows){
     return '<div class="rl-row"><span class="nm">' + r.name + '</span>'
          + '<span class="tr"><i style="width:' + (r.a ? r.acc : 0) + '%"></i></span>'
          + '<span class="vv">' + (r.a ? r.acc + "%" : "—") + '</span>'
-         + '<button class="go" type="button" data-topic="' + r.name + '">练</button></div>';
+         + '<button class="go" type="button" data-topic="' + r.name + '">练 10 题</button></div>';
   }).join("");
   gel("radarList").innerHTML = html;
 }
@@ -724,13 +724,13 @@ function meHTML(){
           + '<div class="aifield"><div class="redeem-row"><input id="redeemCode" type="text" maxlength="24" placeholder="输入兑换码" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="兑换码">'
           + '<button class="btn primary sm" id="btnRedeem" type="button">兑换</button></div></div></div>';
   }
-  var _stSet = st.settings || {};
-  html += '<div class="card"><div class="sec">考试目标</div>'
-        + '<div class="aifield"><label>考试名称</label>'
-        + '<input id="examName" type="text" value="' + esc(_stSet.examName || "") + '" placeholder="如：2026 考研 / 中外期末" maxlength="20"></div>'
-        + '<div class="aifield"><label>考试日期</label>'
-        + '<input id="examDate" type="date" value="' + esc(_stSet.examDate || "") + '"></div>'
-        + '<div class="shade">设置后题库选择页顶部会显示倒计时。</div></div>';
+  html += '<div class="card"><div class="sec">考试倒计时 <span>按题库各设一个考试日</span></div>';
+  (DATA.banks || []).forEach(function(b){
+    html += '<div class="aifield"><label>' + esc(b.name || b.id) + '</label>'
+          + '<input type="date" data-exdate="' + b.id + '" value="' + esc(examDateOf(b.id)) + '"></div>';
+  });
+  html += '<div class="shade">默认按题库自带考试安排填写（中医外科学 1 月 4 日、内科学 1 月 6 日）；清空则暂停该库的倒计时。'
+        + '练习页顶部与题库选择页会显示剩余天数。</div></div>';
   html += '<div class="card"><div class="sec">进度备份</div>'
         + '<div class="actions"><button class="btn ghost sm" id="btnBackup" type="button">导出进度 JSON</button>'
         + '<button class="btn ghost sm" id="btnRestore" type="button">导入进度</button>'
@@ -849,11 +849,14 @@ function bindMe(){
   if(gel("redeemCode")) gel("redeemCode").addEventListener("keydown", function(e){
     if(e.key === "Enter"){ e.preventDefault(); if(gel("btnRedeem")) gel("btnRedeem").click(); }
   });
-  if(gel("examName")) gel("examName").addEventListener("change", function(){
-    st.settings.examName = gel("examName").value.trim(); save(); render();
-  });
-  if(gel("examDate")) gel("examDate").addEventListener("change", function(){
-    st.settings.examDate = gel("examDate").value; save(); render();
+  document.querySelectorAll("[data-exdate]").forEach(function(inp){
+    inp.addEventListener("change", function(){
+      if(!st.settings.examDates) st.settings.examDates = {};
+      var id = inp.dataset.exdate;
+      st.settings.examDates[id] = inp.value || "";
+      if(st.settings.examDate) st.settings.examDate = "";   // 改为按库设置后不再走旧的单一日期
+      save(); render();
+    });
   });
   if(gel("btnBackup")) gel("btnBackup").addEventListener("click", exportProgress);
   if(gel("btnRestore")) gel("btnRestore").addEventListener("click", function(){
@@ -957,7 +960,7 @@ function bindMe(){
     renderRadarList(rows);
     // 列表是动态生成的，绑定必须放在渲染之后
     document.querySelectorAll("[data-topic]").forEach(function(b){
-      b.addEventListener("click", function(){ startTopic(b.dataset.topic); });
+      b.addEventListener("click", function(){ startTopic(b.dataset.topic, 10); });
     });
   }
 }

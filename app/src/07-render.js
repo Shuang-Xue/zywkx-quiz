@@ -75,10 +75,11 @@ function render(){
   if(st.tab === "marks"){ view.innerHTML = marksHTML(); bindMarks(); slideAfter(_pt, _pq); return; }
   if(st.tab === "me"){ view.innerHTML = meHTML(); bindMe(); slideAfter(_pt, _pq); return; }
   if(st.tab === "wrong"){ view.innerHTML = wrongHTML(); bindWrong(); slideAfter(_pt, _pq); return; }
+  if(st.tab === "practice" && st.cram){ view.innerHTML = cramHTML(); bindCram(); slideAfter(_pt, _pq); return; }
   if(st.tab === "practice" && st.settings && st.settings.memo){ view.innerHTML = memoHTML(); bindMemo(); slideAfter(_pt, _pq); return; }
   if(st.cur == null && !st.review && st.queue.length){ serveNext(); return; }
   if(st.cur == null){ view.innerHTML = endHTML(); bindEnd(); slideAfter(_pt, _pq); return; }
-  view.innerHTML = questionHTML();
+  view.innerHTML = dayBarHTML() + questionHTML();
   slideAfter(_pt, _pq);
   bindQuestion();
   syncCapsule();
@@ -129,6 +130,7 @@ function questionHTML(){
     if(rkMeta === "topic") meta += '<span class="pill hot">板块 · ' + esc(st.review.label || "") + '</span>';
     else if(rkMeta === "single") meta += '<span class="pill hot">单题练习</span>';
     else if(rkMeta === "marked") meta += '<span class="pill hot">收藏练习</span>';
+    else if(st.review.label === "今日复习") meta += '<span class="pill hot">今日复习</span>';
     else meta += '<span class="pill hot">错题重练</span>';
     meta += '<span class="pill">不计入正确率</span>';
   }else{
@@ -198,7 +200,7 @@ function questionHTML(){
     actions += fwdBtn;
     if(st.review){
       actions += '<button class="btn ghost" id="btnQuit" type="button">退出'
-               + (st.review.kind === "topic" ? "专项" : st.review.kind === "single" ? "单题" : st.review.kind === "marked" ? "收藏" : "重练") + '</button>';
+               + reviewQuitLabel() + '</button>';
     }
   }else{
     actions += memoBtn;
@@ -206,7 +208,7 @@ function questionHTML(){
     actions += '<button class="btn primary" id="btnNext">' + (histFwd.length ? "回到最新" : "下一题") + '<span class="kbd">Enter</span></button>';
     if(st.review){
       actions += '<button class="btn ghost" id="btnQuit" type="button">退出'
-               + (st.review.kind === "topic" ? "专项" : st.review.kind === "single" ? "单题" : st.review.kind === "marked" ? "收藏" : "重练") + '</button>';
+               + reviewQuitLabel() + '</button>';
     }
   }
 
@@ -215,6 +217,7 @@ function questionHTML(){
        +   (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，无法准确作答（已从随机抽题中排除）。若通过检索/收藏进入，建议跳过或对照教材原图。</div>' : '')
        +   offTag(q)
        +   '<div class="stem">' + esc(stem) + '</div>'
+       +   tagHTML(q)
        +   '<div class="opts liquid">' + opts + '</div>'
        +   '<div class="actions">' + actions + '</div>'
        +   (st.revealed ? feedbackHTML(q) : "")
@@ -239,7 +242,8 @@ function feedbackHTML(q){
   var aiBlock = "";
   if(aiReady()){
     aiBlock = '<div class="aiwrap"><button class="btn ghost sm" id="btnAI" type="button">✨ AI 增强解析</button>'
-            + '<div class="aiout" id="aiOut" hidden></div></div>';
+            + '<div class="aiout" id="aiOut" hidden></div>'
+            + '<button class="btn ghost sm" id="btnAiAgain" type="button" hidden>我还是不懂，换个说法</button></div>';
   }
   var aiNote = "";
   if(q.ex){
@@ -300,7 +304,8 @@ function memoHTML(){
   var ex = q.ex ? q.ex : '本题答案为 <em>' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</em>。可结合教材相应章节对照记忆。';
   var aiBlock = aiReady()
     ? '<div class="aiwrap"><button class="btn ghost sm" id="btnAI" type="button">✨ AI 增强解析</button>'
-      + '<div class="aiout" id="aiOut" hidden></div></div>'
+      + '<div class="aiout" id="aiOut" hidden></div>'
+            + '<button class="btn ghost sm" id="btnAiAgain" type="button" hidden>我还是不懂，换个说法</button></div>'
     : '';
   var fb = '<div class="fb">'
     + '<div class="verdict ok"><span class="ico">✓</span>正确答案 ' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</div>'
@@ -314,6 +319,7 @@ function memoHTML(){
     + '<button class="btn ' + (isMemoDone(q.id) ? "primary" : "ghost") + '" id="btnMemoDone" type="button">'
     + (isMemoDone(q.id) ? '✓ 已背过' : '标记已背过<span class="kbd">M</span>') + '</button>'
     + '<button class="btn ghost" id="btnMemoQuiz" type="button">背完这题</button>'
+    + '<button class="btn primary" id="btnCramStart" type="button">冲刺 30 分钟</button>'
     + '<button class="btn ghost" id="btnMemoOff" type="button">退出背题</button>';
 
   return '<div class="card">'
@@ -321,6 +327,7 @@ function memoHTML(){
     + (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，建议对照教材原图背。</div>' : '')
     + offTag(q)
     + '<div class="stem">' + esc(stem) + '</div>'
+    + tagHTML(q)
     + '<div class="opts">' + opts + '</div>'
     + '<div class="actions">' + actions + '</div>'
     + fb
@@ -348,6 +355,11 @@ function bindMemo(){
     if(st.memoId == null) return;
     runAI(byId.get(st.memoId), ai.textContent.indexOf("重新生成") >= 0);
   });
+  var ag = document.getElementById("btnAiAgain");
+  if(ag) ag.addEventListener("click", function(){ if(st.memoId != null) runAIFollow(byId.get(st.memoId)); });
+  var cs = document.getElementById("btnCramStart");
+  if(cs) cs.addEventListener("click", cramStart);
+  bindTagClicks();
 }
 function endHTML(){
   var answered = st.stats.answered, correct = st.stats.correct, passed = st.stats.passed;

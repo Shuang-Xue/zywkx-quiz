@@ -121,6 +121,52 @@ function dueMistakes(){
   out.sort(function(a, b){ return (Number(st.mistakes[a].due) || 0) - (Number(st.mistakes[b].due) || 0); });
   return out;
 }
+/* ---------- 考试倒计时（v3.9.0：按题库各配一个考试日）---------- */
+/* 默认值来自题库自身的考试安排：外科学 1/4、两套内科学 1/6。settings.examDates 里
+   有值时按日期输入框的值为准，留空表示该库不显示倒计时。 */
+var EXAM_DATE_DEFAULT = { waike: "2027-01-04", neike_xt: "2027-01-06", neike_xt_a2: "2027-01-06" };
+function baseBankId(bankId){
+  return String(bankId || st.activeBank || "").split("@")[0];   // 分库虚拟 id 归到父库
+}
+function examDateOf(bankId){
+  var b = baseBankId(bankId);
+  var m = (st.settings && st.settings.examDates) || {};
+  if(typeof m[b] === "string") return m[b];          // 显式留空 = 该库不显示
+  var legacy = (st.settings && st.settings.examDate) || "";
+  if(legacy) return legacy;                          // 兼容旧的单一考试日
+  return EXAM_DATE_DEFAULT[b] || "";
+}
+function examNameOf(bankId){
+  var b = baseBankId(bankId);
+  return (BANK_MAP[b] && BANK_MAP[b].name) || "考试";
+}
+function examDaysLeft(bankId){
+  var v = examDateOf(bankId);
+  if(!v) return null;
+  var t = new Date(v + "T00:00:00").getTime();
+  if(isNaN(t)) return null;
+  var d = new Date(), today = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  return Math.round((t - today) / 86400000);
+}
+/* 今日到期的错题（不看本轮是否已练过，复习卡要的是真实待办量） */
+function dueReview(){
+  var now = Date.now(), out = [];
+  Object.keys(st.mistakes || {}).forEach(function(k){
+    var id = Number(k);
+    if(!byId.has(id)) return;
+    if((Number(st.mistakes[k].due) || 0) <= now) out.push(id);
+  });
+  out.sort(function(a, b){ return (Number(st.mistakes[a].due) || 0) - (Number(st.mistakes[b].due) || 0); });
+  return out;
+}
+function reviewDue(){
+  var ids = dueReview();
+  if(!ids.length){ toast("今天没有到期要复习的题"); return; }
+  st.review = {queue: shuffle(ids), total: ids.length, kind: "wrong", label: "今日复习", done: 0};
+  st.tab = "practice";
+  clearHist();
+  save(); serveNext();
+}
 function bumpTotal(key, n){
   if(!st.totals || typeof st.totals !== "object") st.totals = {practiced:0, answered:0, correct:0, passed:0};
   st.totals[key] = (Number(st.totals[key]) || 0) + n;
@@ -130,6 +176,7 @@ function bumpTotal(key, n){
   st.daily[k][key] = (Number(st.daily[k][key]) || 0) + n;
 }
 function newRound(keepMistakes){
+  st.cram = null;                          // 冲刺视图是临时清单，重开一轮即作废
   var keepNick = st.nickname, keepSet = st.settings;
   var old = (st.banks && st.banks[st.activeBank]) || {};
   bindBankData(st.activeBank);
@@ -169,6 +216,7 @@ async function switchBank(id){
   BANK_FIELDS.forEach(function(k){ st[k] = st.banks[id][k]; });
   if(st.tab === "banks") st.tab = "practice";
   st.memoId = 0;                          // 背题位置按题库计算，切库归零
+  st.cram = null;                         // 冲刺清单里是本库题号，切库必须作废
   clearHist();                            // 跨题库的快照指向别的题号，不能留
   // 数据是后加载的：若队列为空且无历史，则补一份（跳过缺图题）
   if((!st.queue || !st.queue.length) && !(st.used && st.used.length)){
@@ -200,6 +248,7 @@ function bankSummary(id){
 function resetBankProgress(id){
   var old = (st.banks && st.banks[id]) || {};
   var isActive = (id === st.activeBank);
+  if(isActive) st.cram = null;             // 冲刺清单会被这道重置打乱，直接作废
   var bm = BANK_MAP[id];
   var qs = isActive ? QS : ((bm && bm.loaded && Array.isArray(bm.questions)) ? bm.questions : []);
   var fresh = freshBankState();

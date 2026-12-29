@@ -1475,6 +1475,53 @@ h1{letter-spacing:.01em}
   --sh-accent:0 12px 28px -14px rgba(155,139,255,.55), inset 0 1px 0 rgba(255,255,255,.24);
   --glow-1:rgba(120,100,255,.26); --glow-2:rgba(255,110,190,.2);
 }
+/* v3.9.0 · 今日复习 + 按题库倒计时：只加一个轻量顶部条，不加模糊与动画 */
+.daybar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;
+  margin:0 0 12px;padding:10px 14px;border-radius:var(--r-md);
+  background:var(--card);border:1px solid var(--line);box-shadow:var(--sh-1);
+  font-size:12.5px;color:var(--ink2);line-height:1.5}
+.daybar .db-days{color:var(--ink);font-weight:600}
+.daybar .db-days b{color:var(--accent);font-size:16px;font-variant-numeric:tabular-nums;margin:0 2px}
+.daybar .due{color:var(--ink3)}
+.daybar .due b{color:var(--accent);font-size:15px;margin:0 2px;font-variant-numeric:tabular-nums}
+.daybar .db-sep{color:var(--ink-4)}
+.daybar .btn{margin-left:auto}
+.daybar .btn + .btn{margin-left:0}
+
+/* v3.9.1 · 考点标签 / 冲刺 30 分钟 / AI 追问 */
+.tags{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 2px}
+.tg{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:999px;
+  border:1px solid var(--line);background:var(--card-2);color:var(--ink2);font:inherit;
+  font-size:12.5px;line-height:1.45;cursor:pointer;
+  transition:color .16s,border-color .16s,background .16s}
+.tg i{font-style:normal;font-size:11px;color:var(--ink-4)}
+.tg:hover,.tg:focus-visible{color:var(--accent);border-color:var(--accent);outline:none}
+.tagp .m-kicker button{float:right;margin-top:-2px}
+#mTag .tagp-body{max-height:56vh;overflow-y:auto;-webkit-overflow-scrolling:touch}
+#mTag h3 i{font-style:normal;color:var(--ink-4);font-size:13px;margin-right:6px;font-family:var(--sans)}
+.tagtop{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:6px 0 8px}
+.tagtop .shade{flex:1 1 150px;margin:0}
+.tagdrill{flex:none;padding:7px 13px;font-size:12.5px}
+.tagbanks{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 4px}
+.tagbank{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;
+  border:1px solid var(--line);background:var(--card-2);color:var(--ink2);font:inherit;
+  font-size:12.5px;cursor:pointer;transition:color .16s,border-color .16s}
+.tagbank b{font-weight:600;color:var(--ink-4);font-size:11.5px}
+.tagbank:hover{color:var(--accent);border-color:var(--accent)}
+.tagbank.on{color:#fff;background:linear-gradient(180deg,var(--accent-hi),var(--accent));border-color:transparent}
+.tagbank.on b{color:rgba(255,255,255,.82)}
+.tgi{display:block;width:100%;text-align:left;padding:9px 11px;margin:6px 0;border-radius:var(--r-sm);
+  border:1px solid var(--line-soft);background:var(--card-2);color:var(--ink);font:inherit;
+  font-size:13.5px;line-height:1.6;cursor:pointer;transition:border-color .16s,color .16s}
+.tgi:hover{border-color:var(--accent);color:var(--accent)}
+.tgi .no{color:var(--ink-4);font-size:12px;margin-right:6px}
+.cram .cramstem{font-size:19px;line-height:1.75;margin:8px 0 14px}
+.cram .opt .t{font-size:16px;line-height:1.6}
+.cram .ex .ext{font-size:15px;line-height:1.85}
+.cram .bar{height:6px;border-radius:999px;background:var(--card-2);overflow:hidden;margin-top:14px}
+.cram .bar i{display:block;height:100%;background:var(--accent);border-radius:999px;transition:width .3s}
+#btnAiAgain{margin-top:10px}
+@media (max-width:420px){ .cram .cramstem{font-size:17.5px} }
 </style>
 </head>
 <body>
@@ -1578,6 +1625,14 @@ h1{letter-spacing:.01em}
       <button class="btn ghost" id="fbCancel" type="button">取消</button>
       <button class="btn primary" id="fbSend" type="button">发送反馈</button>
     </div>
+  </div>
+</div>
+
+<div class="modal" id="mTag" hidden>
+  <div class="modal-card tagp">
+    <div class="m-kicker">考点标签 · 跨题库<button class="linkbtn" id="tagClose" type="button">关闭</button></div>
+    <h3 id="tagTitle">考点</h3>
+    <div class="tagp-body" id="tagBody"></div>
   </div>
 </div>
 

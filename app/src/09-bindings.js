@@ -20,6 +20,8 @@ function bindQuestion(){
   if(mm) mm.addEventListener("click", memoOpen);
   var qq = document.getElementById("btnQuit");
   if(qq) qq.addEventListener("click", quitReview);
+  var dr = document.getElementById("btnDueReview");
+  if(dr) dr.addEventListener("click", reviewDue);
   var rp = document.getElementById("btnReport");
   if(rp) rp.addEventListener("click", function(){ if(st.cur != null) openReport(st.cur); });
   var mk = document.getElementById("btnMark");
@@ -30,6 +32,9 @@ function bindQuestion(){
     // 已展示后按钮文案为「重新生成」：此时再次调用会真实重新请求（重复生成计次）
     runAI(byId.get(st.cur), ai.textContent.indexOf("重新生成") >= 0);
   });
+  var ag = document.getElementById("btnAiAgain");
+  if(ag) ag.addEventListener("click", function(){ if(st.cur != null) runAIFollow(byId.get(st.cur)); });
+  bindTagClicks();
 }
 function bindEnd(){
   var r = document.getElementById("btnRestart");
@@ -98,6 +103,15 @@ document.addEventListener("keydown", function(e){
     else if(e.key === "ArrowLeft" || e.key === "ArrowUp"){ e.preventDefault(); memoGo(-1); }
     else if(mk2 === "N"){ e.preventDefault(); memoQuizThis(); }
     else if(mk2 === "M" && st.memoId != null){ e.preventDefault(); memoDoneNext(st.memoId); }
+    return;
+  }
+  if(st.cram){
+    var ck2 = e.key.toUpperCase();
+    if(e.key === "ArrowRight" || e.key === "ArrowDown" || e.key === "Enter"){ e.preventDefault(); cramNext(1); }
+    else if(e.key === "ArrowLeft" || e.key === "ArrowUp"){ e.preventDefault(); cramNext(-1); }
+    else if(e.key === "Escape"){ e.preventDefault(); cramClose(); }
+    else if(ck2 === "A"){ e.preventDefault(); cramToggleAuto(); }
+    else if(ck2 === "M" && st.cram){ e.preventDefault(); toggleMemoDone(st.cram.ids[st.cram.i]); save(); render(); }
     return;
   }
   if(st.cur == null) return;

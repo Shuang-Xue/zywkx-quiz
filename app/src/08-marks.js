@@ -196,21 +196,42 @@ function exportMarks(){
   toast("已导出 " + ids.length + " 道收藏题");
 }
 
-function examDaysLeft(){
-  var s = st.settings || {};
-  if(!s.examDate) return null;
-  var t = new Date(s.examDate + "T00:00:00").getTime();
-  if(isNaN(t)) return null;
-  return Math.ceil((t - Date.now()) / 86400000);
-}
+/* v3.9.0：倒计时改按题库取日期（examDateOf / examDaysLeft 在 02-state.js），
+   题库选择页列出每个库自己的考试日，练习页顶部再显示当前库的剩余天数。 */
 function examBannerHTML(){
+  var rows = (DATA.banks || []).map(function(b){
+    var d = examDaysLeft(b.id), nm = esc(examNameOf(b.id));
+    if(d == null) return "";
+    var cls = d < 0 ? " over" : (d === 0 ? " today" : "");
+    var txt = d < 0 ? (nm + ' 已过 ' + (-d) + ' 天')
+            : d === 0 ? (nm + ' 就是今天，稳住！')
+            : (nm + ' 还有 <b>' + d + '</b> 天');
+    return '<div class="exambar' + cls + '">' + txt + '</div>';
+  }).filter(function(x){ return x; }).join("");
+  return rows;
+}
+/* 练习页顶部：今日到期复习 + 本库考试倒计时，两者都为空则不占位置 */
+function dayBarHTML(){
+  var due = dueReview().length;
+  var srsOn = !!(st.settings && st.settings.srs);
   var d = examDaysLeft();
-  if(d == null) return "";
-  var s = st.settings || {};
-  var nm = esc(s.examName || "考试");
-  if(d < 0) return '<div class="exambar over">' + nm + ' 已过 ' + (-d) + ' 天</div>';
-  if(d === 0) return '<div class="exambar today">' + nm + ' 就是今天，稳住！</div>';
-  return '<div class="exambar">距 ' + nm + ' 还有 <b>' + d + '</b> 天</div>';
+  var nm = esc(examNameOf());
+  if(!due && d == null) return "";
+  var left = "";
+  if(d != null){
+    left = d < 0 ? ('<span class="db-days">' + nm + ' 已过 ' + (-d) + ' 天</span>')
+         : d === 0 ? ('<span class="db-days">' + nm + ' 就是今天</span>')
+         : ('<span class="db-days">距 ' + nm + ' <b>' + d + '</b> 天</span>');
+  }
+  var right = "";
+  if(due){
+    right = '<span class="due">今日到期 <b>' + due + '</b> 题</span>'
+          + '<button class="btn primary sm" id="btnDueReview" type="button">开始复习</button>';
+  }else if(d != null){
+    right = '<span class="due">今天没有到期复习</span>';
+  }
+  var off = (!srsOn && right) ? ' <span class="db-sep">·</span> <span>间隔复习已关闭</span>' : "";
+  return '<div class="daybar">' + left + off + right + '</div>';
 }
 function exportProgress(){
   var doc = JSON.stringify(serializeState(), null, 2);

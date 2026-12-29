@@ -270,7 +270,7 @@ async function readSSEStream(res, out){
   if(!text) out.textContent = "（模型没有返回内容，请检查模型名与端点）";
   return text;
 }
-async function streamAI(cfg, q, out){
+async function streamAI(cfg, q, out, prompt){
   var res = await fetch(cfg.endpoint + "/chat/completions", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.key },
@@ -280,7 +280,7 @@ async function streamAI(cfg, q, out){
       temperature: 0.3,
       messages: [
         { role: "system", content: "你是临床医学考试辅导老师，回答准确、简洁、只说中文。" },
-        { role: "user", content: buildAiPrompt(q) }
+        { role: "user", content: prompt || buildAiPrompt(q) }
       ]
     })
   });
@@ -291,7 +291,7 @@ async function streamAI(cfg, q, out){
   }
   return readSSEStream(res, out);
 }
-async function streamAIProxy(q, out){
+async function streamAIProxy(q, out, prompt){
   var res = await fetch("/api/ai/explain", {
     method: "POST",
     credentials: "same-origin",
@@ -299,7 +299,7 @@ async function streamAIProxy(q, out){
     body: JSON.stringify({
       bank: st.activeBank,
       qid: q.id,
-      prompt: buildAiPrompt(q)
+      prompt: prompt || buildAiPrompt(q)
     })
   });
   if(!res.ok){
@@ -326,6 +326,8 @@ async function runAI(q, regen){
       aiCache[ck] = hit;
       out.hidden = false; out.textContent = hit;
       btn.textContent = "✨ 重新生成";
+      var agHit = document.getElementById("btnAiAgain");
+      if(agHit) agHit.hidden = false;
       return;
     }
   }
@@ -337,6 +339,8 @@ async function runAI(q, regen){
     if(!text) throw new Error("EMPTY_REPLY");
     aiCache[ck] = text;
     aiOutSet(ck, text);
+    var agNew = document.getElementById("btnAiAgain");
+    if(agNew) agNew.hidden = false;
     if(!useOwn){
       refreshAiStatus();
       toast("已生成 AI 解析");
@@ -362,3 +366,42 @@ async function runAI(q, regen){
   }
 }
 
+
+/* ---------- AI 追问：换个说法（v3.9.1） ---------- */
+/* 复用同一条 SSE 通道（自备 API / 服务端代理），只是把上一版解析带上并要求彻底换讲法。
+   结果覆盖同一题的缓存，多次追问只保留最新一版。 */
+async function runAIFollow(q){
+  if(!q) return;
+  var out = document.getElementById("aiOut");
+  var btn = document.getElementById("btnAiAgain");
+  var ai = document.getElementById("btnAI");
+  if(!out || !btn) return;
+  if(!aiReady()){ toast("AI 解析暂不可用，请在「我的」配置自己的 API"); return; }
+  var prev = String(out.textContent || "").trim();
+  var ck = st.activeBank + ":" + q.id;
+  var prompt = buildAiPrompt(q)
+    + (prev ? "\n\n上一版解析（考生读完仍然没懂）：\n" + prev : "")
+    + "\n\n这次请完全换一种讲法：用最通俗的生活化类比讲机制，逐个选项说清为什么不选，最后给一句记忆口诀；"
+    + "不要重复上一版的原句，不要使用 Markdown 符号，200 至 300 字，纯中文。";
+  var useOwn = aiUsingOwn();
+  btn.disabled = true;
+  if(ai){ ai.disabled = true; ai.textContent = "生成中…"; }
+  out.hidden = false; out.textContent = "正在换个说法…";
+  try{
+    var text = useOwn ? await streamAI(aiCfg(), q, out, prompt) : await streamAIProxy(q, out, prompt);
+    if(!text) throw new Error("EMPTY_REPLY");
+    aiCache[ck] = text;
+    aiOutSet(ck, text);
+    if(!useOwn) refreshAiStatus();
+  }catch(e){
+    if(!useOwn && e && e.status === 429) openQuotaModal();
+    out.innerHTML = '<span class="aierr">'
+      + ((!useOwn && e && e.status === 429)
+          ? "今天的 AI 解析体验额度已用完，也可在「我的」填写自己的 API。"
+          : "换个说法失败了，请稍后重试（失败不扣次数）。")
+      + '</span>';
+  }finally{
+    btn.disabled = false;
+    if(ai){ ai.disabled = false; ai.textContent = "✨ 重新生成"; }
+  }
+}

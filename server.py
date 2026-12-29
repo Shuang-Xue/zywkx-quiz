@@ -219,17 +219,51 @@ def invalidate_stats_cache():
         _STATS_CACHE["data"] = None
 
 
-def ai_proxy_config():
-    """公共 AI 体验通道配置：端点/密钥/模型只来自环境变量，绝不下发到前端。"""
-    endpoint = (os.environ.get("ZYWKX_AI_ENDPOINT") or "").strip().rstrip("/")
-    key = (os.environ.get("ZYWKX_AI_KEY") or "").strip()
-    model = (os.environ.get("ZYWKX_AI_MODEL") or "").strip()
+AI_SECRET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "secrets", "ai.env")
+
+
+def _ai_file_settings():
+    """读取部署目录里的 secrets/ai.env（KEY=VALUE，不进版本库）。
+
+    环境变量优先，其次这个文件——这样密钥既不会进 git，也不会下发到浏览器。
+    """
+    out = {}
     try:
-        daily_limit = max(1, min(1000, int(os.environ.get("ZYWKX_AI_DAILY_LIMIT") or "10")))
+        with open(AI_SECRET_FILE, "r", encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                k, v = line.split("=", 1)
+                out[k.strip()] = v.strip().strip('"').strip("'")
+    except Exception:
+        return {}
+    return out
+
+
+def ai_proxy_config():
+    """公共 AI 体验通道配置：端点/密钥/模型只留服务端，绝不下发到前端。"""
+    file_cfg = _ai_file_settings()
+
+    def conf(name, default=""):
+        return (os.environ.get(name) or file_cfg.get(name) or default)
+
+    endpoint = conf("ZYWKX_AI_ENDPOINT").strip().rstrip("/")
+    key = conf("ZYWKX_AI_KEY").strip()
+    model = conf("ZYWKX_AI_MODEL").strip()
+    try:
+        daily_limit = max(1, min(1000, int(conf("ZYWKX_AI_DAILY_LIMIT") or "10")))
     except Exception:
         daily_limit = 10
+    temperature = None
+    raw_temp = conf("ZYWKX_AI_TEMPERATURE").strip()
+    if raw_temp:
+        try:
+            temperature = max(0.0, min(2.0, float(raw_temp)))
+        except Exception:
+            temperature = None
     return {"endpoint": endpoint, "key": key, "model": model, "daily_limit": daily_limit,
-            "enabled": bool(endpoint and key and model)}
+            "temperature": temperature, "enabled": bool(endpoint and key and model)}
 
 
 def ai_usage_info(username, daily_limit):
@@ -1200,15 +1234,20 @@ class AppHandler(SimpleHTTPRequestHandler):
             if not allowed:
                 raise ApiError(429, "今日 AI 解析体验额度已用完")
             day = datetime.now(TZ).date().isoformat()
-            payload = json.dumps({
+            payload = {
                 "model": cfg["model"],
                 "stream": True,
-                "temperature": 0.3,
                 "messages": [
                     {"role": "system", "content": "你是临床医学考试辅导老师，回答准确、简洁、只说中文。"},
                     {"role": "user", "content": prompt},
                 ],
-            }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            }
+            # 温度可选：有些模型只接受固定值（如 kimi-k3.2-flash 只允许 1），
+            # 所以不写死默认值，配了才发，没配就用上游默认。
+            if cfg["temperature"] is not None:
+                payload["temperature"] = cfg["temperature"]
+            payload = json.dumps(payload, ensure_ascii=False,
+                                 separators=(",", ":")).encode("utf-8")
             req = urllib.request.Request(
                 cfg["endpoint"] + "/chat/completions",
                 data=payload,

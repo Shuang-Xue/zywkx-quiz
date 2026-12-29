@@ -20,3 +20,5 @@ deploy
 
 !.meoo-runtime/
 !.meoo-runtime/**
+!secrets/
+!secrets/**

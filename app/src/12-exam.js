@@ -238,6 +238,33 @@ function examRunHTML(){
     + '</div>';
 }
 
+/* v3.9.0：按板块归因失分，点「练 10 题」直接生成该板块专项卷（startTopic 的 limit 参数） */
+function examTopicRows(){
+  var tot = {}, miss = {}, r = gradeExam();
+  var bad = {};
+  r.wrong.forEach(function(id){ bad[id] = 1; });
+  ex.ids.forEach(function(id){
+    var t = TOPIC_MAP[id];
+    if(!t) return;
+    tot[t] = (tot[t] || 0) + 1;
+    if(bad[id] || ex.answers[id] == null) miss[t] = (miss[t] || 0) + 1;
+  });
+  return Object.keys(miss).map(function(t){
+    var n = tot[t] || 1;
+    return { name: t, miss: miss[t], total: n, rate: Math.round(miss[t] / n * 100) };
+  }).sort(function(a, b){ return b.rate - a.rate || b.miss - a.miss; });
+}
+function examTopicHTML(){
+  var rows = examTopicRows();
+  if(!rows.length) return "";
+  return '<div class="sec" style="margin:16px 0 6px">失分板块 <span>点右侧按钮直接练该板块 10 题</span></div>'
+    + '<div class="radar-list">' + rows.map(function(r){
+        return '<div class="rl-row"><span class="nm">' + r.name + '</span>'
+          + '<span class="tr"><i style="width:' + r.rate + '%"></i></span>'
+          + '<span class="vv">错 ' + r.miss + '</span>'
+          + '<button class="go" type="button" data-drill="' + r.name + '">练 10 题</button></div>';
+      }).join("") + '</div>';
+}
 function examResultHTML(){
   var r = gradeExam();
   var total = ex.ids.length;
@@ -276,6 +303,7 @@ function examResultHTML(){
                 + '<small>' + h.total + ' 题 · ' + exFmt(h.usedMs) + '</small></div>';
             }).join("") + '</div>';
       })()
+    + examTopicHTML()
     + '<div class="actions"><button class="btn ghost" id="exAgain" type="button">再考一次</button>'
     + '<button class="btn primary" id="exBack" type="button">返回练习</button></div>'
     + '</div>';
@@ -300,6 +328,9 @@ function bindExam(){
     if(bk) bk.addEventListener("click", function(){ st.tab = "practice"; save(); render(); });
     document.querySelectorAll("[data-exdrill]").forEach(function(b){
       b.addEventListener("click", function(){ reviewOne(Number(b.dataset.exdrill)); });
+    });
+    document.querySelectorAll("[data-drill]").forEach(function(b){
+      b.addEventListener("click", function(){ startTopic(b.dataset.drill, 10); });
     });
     return;
   }
@@ -385,6 +416,14 @@ function runSelfTest(){
     st.settings.examDate = "2000-01-01";
     ok(examDaysLeft() < 0 && /已过/.test(examBannerHTML()), "过期考试显示已过");
     st.settings.examDate = "";
+    // 8b) 按题库的考试日（v3.9.0）
+    ok(examDateOf("waike") === "2027-01-04" && examDateOf("neike_xt") === "2027-01-06"
+       && examDateOf("neike_xt@呼吸") === "2027-01-06", "按题库取考试日，分库归父库", examDateOf("neike_xt@呼吸"));
+    var nx = normalizeSettings({ examDates: { waike: "2027-01-04", neike_xt: "2026-13-99", "a@b": "2027-01-01", neike_xt_a2: "" } });
+    ok(nx.examDates.waike === "2027-01-04" && !("neike_xt" in nx.examDates) && !("a@b" in nx.examDates)
+       && nx.examDates.neike_xt_a2 === "", "按库考试日只保留合法值");
+    ok(typeof dueReview === "function" && typeof reviewDue === "function" && typeof dayBarHTML === "function",
+       "今日复习与倒计时条存在");
     // 9) 汇总用 count
     ok(bankSummary(DATA.banks[0].id).total === DATA.banks[0].count, "bankSummary 的 total 来自 count");
     // 10) 收藏 / AI 体验额度与兑换码
@@ -392,6 +431,13 @@ function runSelfTest(){
     ok(!(AI_DEFAULT && (AI_DEFAULT.key || AI_DEFAULT.endpoint || AI_DEFAULT.model)),
        "前端不再硬编码公共 AI 密钥与端点");
     ok(aiReady() === false, "未配置自备 API 且未连接后端代理时 aiReady=false");
+    // 11) v3.9.1：考点标签 / 冲刺视图 / AI 追问
+    ok(typeof tagHTML === "function" && typeof openTagPanel === "function" && typeof tagJump === "function",
+       "考点标签渲染与跨库跳转存在");
+    ok(typeof cramPool === "function" && typeof cramHTML === "function" && typeof cramStart === "function",
+       "冲刺 30 分钟视图存在");
+    ok(typeof runAIFollow === "function", "AI 追问入口存在");
+    ok(reviewQuitLabel() === "重练", "退出按钮文案兜底为重练");
     var _hay = document.documentElement.innerHTML;
     // 断言字符串本身会被打包进页面，必须拼接后再查，否则 instanceof 自己匹配自己（历史误报）
     ok(_hay.indexOf(["ag", "nes"].join("")) < 0 && _hay.indexOf(["c2", "st"].join("")) < 0,
