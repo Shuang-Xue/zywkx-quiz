@@ -218,12 +218,18 @@ function questionHTML(){
     }
   }
 
+  // 考点标签等于剧透（证型 / 方剂名常常直接指向答案）：作答前隐藏，判分后才列出来
+  var tagBlock = st.revealed ? tagHTML(q) : "";
+  if(!tagBlock && qTags(q).length){
+    try{ console.log("[tag] 作答中隐藏考点标签 bank=" + st.activeBank + " qid=" + q.id + " tags=" + qTags(q).length); }catch(e){}
+  }
+
   return '<div class="card">'
        +   '<div class="qmeta">' + meta + '</div>'
        +   (q.fimg ? '<div class="noimg">本题依赖附图，但题库未提供图片，无法准确作答（已从随机抽题中排除）。若通过检索/收藏进入，建议跳过或对照教材原图。</div>' : '')
        +   offTag(q)
        +   '<div class="stem">' + esc(stem) + '</div>'
-       +   tagHTML(q)
+       +   tagBlock
        +   '<div class="opts liquid">' + opts + '</div>'
        +   '<div class="actions">' + actions + '</div>'
        +   (st.revealed ? feedbackHTML(q) : "")
