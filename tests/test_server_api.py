@@ -332,6 +332,13 @@ class ServerApiTest(unittest.TestCase):
         self.assertEqual(st, 400, body)
         st, body = a.post("/api/user/doubt", {"bank": "waike@疮疡", "qid": 1})
         self.assertEqual(st, 200, body)
+        # 第三个题库「内科学（学习通）A2」及其分库也必须在白名单里，
+        # 否则该库学生的质疑全被 400 拒收
+        st, body = a.post("/api/user/doubt", {"bank": "neike_xt_a2", "qid": 5})
+        self.assertEqual(st, 200, body)
+        st, body = b.post("/api/user/doubt",
+                          {"bank": "neike_xt_a2@呼吸系统", "qid": 1, "reason": "选项重复"})
+        self.assertEqual(st, 200, body)
 
         # 同一题被两个账号质疑 → 合成一条：2 人 2 次
         # 重复上报（同账号同题同天）走服务端去重：返回 200 + duplicate，但不写库、不计数，
@@ -356,9 +363,10 @@ class ServerApiTest(unittest.TestCase):
 
         st, body = self.admin.get("/api/admin/doubts")
         self.assertEqual(st, 200, body)
-        # waike:12（2 人）、neike_xt:900（1 人）、waike@疮疡:1（分库也应被接收）
-        self.assertEqual(body["total"], 3, body)
-        self.assertEqual(body["rows"], 4, body)
+        # waike:12（2 人）、neike_xt:900、waike@疮疡:1、neike_xt_a2:5、neike_xt_a2@呼吸系统:1
+        # → 5 个「题库+题号」分组、6 条明细；分库与第三个题库都应被接收
+        self.assertEqual(body["total"], 5, body)
+        self.assertEqual(body["rows"], 6, body)
         top = body["items"][0]
         self.assertEqual((top["bank"], top["qid"], top["count"]), ("waike", "12", 2), top)
         self.assertEqual(top["userCount"], 2, top)
@@ -366,10 +374,12 @@ class ServerApiTest(unittest.TestCase):
         self.assertTrue(top["reasons"], top)
         self.assertIn({"bank": "waike", "count": 1}, body["banks"])
         self.assertIn({"bank": "waike@疮疡", "count": 1}, body["banks"])
+        self.assertIn({"bank": "neike_xt_a2", "count": 1}, body["banks"])
+        self.assertIn({"bank": "neike_xt_a2@呼吸系统", "count": 1}, body["banks"])
         # 时间窗口之外查不到（1 天前的数据不该出现）
         st, body = self.admin.get("/api/admin/doubts?days=1")
         self.assertEqual(st, 200, body)
-        self.assertEqual(body["total"], 3, body)
+        self.assertEqual(body["total"], 5, body)
 
 
 if __name__ == "__main__":

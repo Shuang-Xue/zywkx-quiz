@@ -4,6 +4,14 @@
 
 ---
 
+## v3.9.9 — 2026-12-29
+
+### 修复
+- **A2 题库的质疑上报被误拒**（`server.py` 的 `_DOUBT_BANKS`）：v3.9.8 加的白名单只写了 `waike` / `neike_xt`，漏了第三个题库 `neike_xt_a2`，导致「内科学（学习通）A2」及其 8 个分库（`neike_xt_a2@呼吸系统` 等）的 `POST /api/user/doubt` 全部 400「未知题库」。白名单补上 `neike_xt_a2`，分库仍按 `@` 前前缀放行。
+- **单测补覆盖**（`tests/test_server_api.py` 的 `test_11_doubt_aggregation`）：新增 `neike_xt_a2` 与 `neike_xt_a2@呼吸系统` 两条上报必须 200，聚合断言随之改为 `total=5 / rows=6`，并校验两个新分组出现在 `banks` 里——以后再加题库漏登记会被这条用例挡住。
+
+---
+
 ## v3.9.8 — 2026-12-29
 
 ### 安全
