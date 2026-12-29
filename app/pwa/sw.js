@@ -1,13 +1,15 @@
 /* 中医外科学 · 抽题练习 —— PWA 离线缓存（内测 Alpha）
  *
- * 策略：cache-first + 后台静默更新（stale-while-revalidate）
- *   - 有缓存先秒开，同时后台拉最新版覆盖
- *   - 无缓存走网络，成功后写入
+ * 策略：
+ *   - 导航请求（打开页面）network-first：发版后第一次打开就拿新版，拿不到才用缓存
+ *   - 其他静态资源 cache-first + 后台静默更新（stale-while-revalidate）
  *   - 离线且无缓存时，导航请求按页面回退：学生端回退 index.html，管理后台回退 admin.html
  * 同源接口（/api/...，含登录、进度同步与后台统计）一律不拦截、不缓存：数据必须实时，
  * 也避免把某个账号的响应缓存下来发给另一个账号。
  *
- * 缓存名带版本号（__VER__ 由构建时替换），发版后旧缓存自动失效，避免看到旧界面。
+ * 历史坑：v3.9.2 之前页面外壳用 cache-first，只改前端却没动版本号时，已经打开过站点
+ * 的浏览器会一直跑旧 index.html（新代码不生效、还以为「改了没用」）。导航改成
+ * network-first 后不再依赖版本号；缓存名仍带版本号（__VER__ 由构建时替换），换版清旧缓存。
  */
 const CACHE = "zywkx-pwa-__VER__";
 const QS = self.location.search || "";
@@ -64,6 +66,24 @@ self.addEventListener("fetch", function (e) {
 
   e.respondWith((async function () {
     const cache = await caches.open(CACHE);
+
+    // 打开页面：先要网络上的新版，失败（离线/超时）才回落到缓存
+    if (req.mode === "navigate") {
+      try {
+        const fresh = await fetch(req);
+        if (fresh && fresh.status === 200 && fresh.type === "basic") {
+          cache.put(req, fresh.clone()).catch(function () {});
+        }
+        return fresh;
+      } catch (err) {
+        const fallback = isAdminPage(url.pathname) ? "./admin.html" + QS : "./index.html" + QS;
+        const page = (await cache.match(fallback)) || (await cache.match("./" + QS))
+          || (await cache.match(req));
+        if (page) return page;
+        return new Response("", { status: 504, statusText: "offline" });
+      }
+    }
+
     const hit = await cache.match(req);
 
     const refresh = fetch(req).then(function (res) {
@@ -81,12 +101,6 @@ self.addEventListener("fetch", function (e) {
 
     const res = await refresh;
     if (res) return res;
-
-    if (req.mode === "navigate") {
-      const fallback = isAdminPage(url.pathname) ? "./admin.html" + QS : "./index.html" + QS;
-      const page = (await cache.match(fallback)) || (await cache.match("./" + QS));
-      if (page) return page;
-    }
     return new Response("", { status: 504, statusText: "offline" });
   })());
 });

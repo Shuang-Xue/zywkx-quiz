@@ -697,8 +697,8 @@ function meHTML(){
           + '<div class="aiquota own">离线版仅支持自备 API：填写端点、Key 与模型后，答题后可点「AI 增强解析」。'
           + 'Key 只保存在本机，不随进度备份导出；生成时需联网，题目内容与 Key 直接发往你填写的端点，不限次数、不经过本站。</div>'
           + _aiFields
-          + '<div class="shade">部分厂商不支持 /models 列表或不支持浏览器跨域，此时可手动填写模型名。'
-          + '支持 OpenAI 及任何兼容 /chat/completions 的服务；若提示失败，多为端点不支持浏览器跨域。</div></div>';
+          + '<div class="shade">部分厂商不支持 /models 列表，此时可手动填写模型名。'
+          + '支持 OpenAI 及任何兼容 /chat/completions 的服务；若提示失败，多为 Key、模型名或端点地址填错。</div></div>';
   }else{
     var _aiQ = AI_SERVER_QUOTA
       ? { used: AI_SERVER_QUOTA.used, limit: AI_SERVER_QUOTA.dailyLimit, left: AI_SERVER_QUOTA.left, boosted: false, bonus: 0 }
@@ -715,10 +715,10 @@ function meHTML(){
           + _aiFields
           + '<div class="shade">未填写自己的 API 时，使用<b>公共体验通道</b>：由服务端代理并按账号每日限额（密钥不会下发到浏览器）；'
           + '生成失败不扣次数，次日重置。填写自己的 API 后不限次数，也不占用每日体验额度。'
-          + '部分厂商不支持 /models 列表或不支持浏览器跨域，此时可手动填写模型名。'
+          + '部分厂商不支持 /models 列表，此时可手动填写模型名。'
           + 'Key 只保存在本机浏览器，<b>不会上传本站、也不会随账号同步</b>；'
-          + '点「AI 增强解析」时，题目内容与 Key 直接发往你填写的端点。支持 OpenAI 及任何兼容 /chat/completions 的服务，'
-          + '若提示失败，多为端点不支持浏览器跨域。</div></div>';
+          + '点「AI 增强解析」时，题目内容由本站服务端带上你的 Key 中转到你填写的端点（绕开厂商的浏览器跨域限制），Key 不落盘、不记录。'
+          + '支持 OpenAI 及任何兼容 /chat/completions 的服务；若提示失败，多为 Key、模型名或端点地址填错。</div></div>';
     // 兑换码：各码规则在规则表里（AI_REDEEM_CODES），界面不写通用说明，以兑换结果提示为准
     html += '<div class="card" id="meRedeem"><div class="sec">兑换码</div>'
           + '<div class="aifield"><div class="redeem-row"><input id="redeemCode" type="text" maxlength="24" placeholder="输入兑换码" autocomplete="off" spellcheck="false" autocapitalize="off" aria-label="兑换码">'

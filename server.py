@@ -13,10 +13,12 @@ import argparse
 import base64
 import hashlib
 import hmac
+import ipaddress
 import json
 import os
 import re
 import secrets
+import socket
 import sqlite3
 import sys
 import threading
@@ -266,6 +268,46 @@ def ai_proxy_config():
             "temperature": temperature, "enabled": bool(endpoint and key and model)}
 
 
+def ai_own_target(endpoint, key, model, temperature=None):
+    """校验「用户自备 API」并返回中转目标。
+
+    只做转发不存储：Key 不落盘、不写日志。为防止本站被当成任意内网跳板（SSRF），
+    这里限制协议，并拒绝解析到回环/内网/链路本地/保留地址的主机。
+    """
+    endpoint = str(endpoint or "").strip().rstrip("/")
+    key = str(key or "").strip()
+    model = str(model or "").strip()
+    if not endpoint or not key or not model:
+        raise ApiError(400, "请在「我的 → 我的 AI API」填写完整的端点、Key 与模型名")
+    if len(endpoint) > 300 or len(key) > 400 or len(model) > 120:
+        raise ApiError(400, "API 配置过长，请检查是否填错")
+    if not re.match(r"^https?://[^\s/]+", endpoint):
+        raise ApiError(400, "端点需以 https:// 开头，例如 https://api.openai.com/v1")
+    parsed = urlparse(endpoint)
+    host = parsed.hostname or ""
+    if not host:
+        raise ApiError(400, "端点地址不正确")
+    try:
+        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80),
+                                   proto=socket.IPPROTO_TCP)
+    except Exception:
+        raise ApiError(400, "端点域名无法解析，请检查地址")
+    for info in infos:
+        try:
+            ip = ipaddress.ip_address(info[4][0])
+        except Exception:
+            continue
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+            raise ApiError(400, "端点不允许指向内网或本机地址")
+    temp_out = None
+    if temperature not in (None, ""):
+        try:
+            temp_out = max(0.0, min(2.0, float(temperature)))
+        except Exception:
+            temp_out = None
+    return {"endpoint": endpoint, "key": key, "model": model, "temperature": temp_out}
+
+
 def ai_usage_info(username, daily_limit):
     day = datetime.now(TZ).date().isoformat()
     with _AI_MUTEX:
@@ -387,6 +429,20 @@ CREATE TABLE IF NOT EXISTS audit_log(
   detail TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS idx_audit_ts ON audit_log(ts);
+-- AI 自查质疑：学生在「题目有没有可能出错」里被判「可能有问题」时上报，
+-- 后台按 (bank, qid) 聚合成「可疑题」。同一台设备同题只报一次由前端去重。
+CREATE TABLE IF NOT EXISTS ai_doubts(
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  ts TEXT NOT NULL,
+  bank TEXT NOT NULL DEFAULT '',
+  qid TEXT NOT NULL,
+  no TEXT NOT NULL DEFAULT '',
+  username TEXT NOT NULL DEFAULT '',
+  verdict TEXT NOT NULL DEFAULT '',
+  reason TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_ai_doubts_ts ON ai_doubts(ts);
+CREATE INDEX IF NOT EXISTS idx_ai_doubts_bank ON ai_doubts(bank, qid);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(kind, username);
 """
 
@@ -522,6 +578,16 @@ class SQLiteStore:
             sql += " AND target=?"
             args.append(target)
         return self._one(sql + " LIMIT 1", tuple(args)) is not None
+
+    def add_doubt(self, bank, qid, no, username, verdict, reason):
+        self._run("INSERT INTO ai_doubts(ts, bank, qid, no, username, verdict, reason) VALUES (?,?,?,?,?,?,?)",
+                  (now_iso(), bank or "", qid, no or "", username or "", verdict or "", reason or ""))
+
+    def list_doubts(self, since_ts=None, limit=5000):
+        if since_ts:
+            return self._all("SELECT * FROM ai_doubts WHERE ts>=? ORDER BY id DESC LIMIT ?",
+                             (since_ts, int(limit)))
+        return self._all("SELECT * FROM ai_doubts ORDER BY id DESC LIMIT ?", (int(limit),))
 
     def create_session(self, kind, username, thash, expires_at, created_at):
         self._run("INSERT INTO sessions(token_hash, kind, username, expires_at, created_at) VALUES (?,?,?,?,?)",
@@ -783,6 +849,21 @@ class SupabaseStore:
             params["target"] = "eq." + target
         return bool(self._select("audit_log", params))
 
+    def add_doubt(self, bank, qid, no, username, verdict, reason):
+        try:
+            self._insert("ai_doubts", {"ts": now_iso(), "bank": bank or "", "qid": qid,
+                                       "no": no or "", "username": username or "",
+                                       "verdict": verdict or "", "reason": reason or ""})
+        except Exception:
+            # 表未建（云库没跑迁移）时不能影响学生刷题主流程
+            traceback.print_exc()
+
+    def list_doubts(self, since_ts=None, limit=5000):
+        params = {"select": "*", "order": "id.desc", "limit": str(int(limit))}
+        if since_ts:
+            params["ts"] = "gte." + since_ts
+        return self._select("ai_doubts", params)
+
     def create_session(self, kind, username, thash, expires_at, created_at):
         self._insert("sessions", {"token_hash": thash, "kind": kind, "username": username,
                                   "expires_at": int(expires_at), "created_at": created_at})
@@ -1036,6 +1117,47 @@ def list_admin_users(users_rows, state_rows, disabled=None):
     return out
 
 
+def aggregate_doubts(rows, limit=80):
+    """把 ai_doubts 明细按 (题库, 题号) 聚合成「可疑题」清单。
+
+    排序口径：被质疑人数优先，其次总次数，最后最近一次质疑时间。
+    人数比次数更能反映「多人独立质疑同一题」，单个人反复点只算一次人头。
+    """
+    groups = {}
+    for r in rows:
+        bank = str(r.get("bank") or "")
+        qid = str(r.get("qid") or "")
+        if not qid:
+            continue
+        key = (bank, qid)
+        g = groups.get(key)
+        if g is None:
+            g = groups[key] = {"bank": bank, "qid": qid, "no": str(r.get("no") or ""),
+                               "count": 0, "users": [], "lastTs": "", "reasons": []}
+        g["count"] += 1
+        ts = str(r.get("ts") or "")
+        if ts > g["lastTs"]:
+            g["lastTs"] = ts
+        who = str(r.get("username") or "")
+        if who and who not in g["users"]:
+            g["users"].append(who)
+        reason = str(r.get("reason") or "").strip()
+        if reason and len(g["reasons"]) < 3:
+            g["reasons"].append({"ts": ts, "username": who, "reason": reason})
+
+    items = list(groups.values())
+    for g in items:
+        g["userCount"] = len(g["users"])
+        g["users"] = g["users"][:8]
+    items.sort(key=lambda g: (g["userCount"], g["count"], g["lastTs"]), reverse=True)
+    banks = {}
+    for g in items:
+        banks[g["bank"]] = banks.get(g["bank"], 0) + 1
+    return {"items": items[:limit], "total": len(items),
+            "rows": len(rows), "banks": [{"bank": k, "count": v}
+                                          for k, v in sorted(banks.items(), key=lambda kv: -kv[1])]}
+
+
 def search_users(rows, q):
     """后台账号列表搜索：账号 / 姓名 模糊匹配（忽略大小写）。"""
     q = (q or "").strip().lower()
@@ -1221,21 +1343,33 @@ class AppHandler(SimpleHTTPRequestHandler):
             return {"ok": True, "enabled": True, "dailyLimit": info["dailyLimit"],
                     "used": info["used"], "left": info["left"]}
 
-        if method == "POST" and path == "/api/ai/explain":
+        if method == "POST" and path in ("/api/ai/explain", "/api/ai/proxy"):
             user = self.require_user()
-            cfg = ai_proxy_config()
-            if not cfg["enabled"]:
-                raise ApiError(503, "公共 AI 通道未配置，请在「我的」填写自己的 API")
             body = self.read_json()
             prompt = str(body.get("prompt") or "").strip()
             if not prompt or len(prompt) > 4000:
                 raise ApiError(400, "请求内容不正确")
-            allowed, _used = ai_usage_consume(user["username"], cfg["daily_limit"])
-            if not allowed:
-                raise ApiError(429, "今日 AI 解析体验额度已用完")
-            day = datetime.now(TZ).date().isoformat()
+            day = None
+            # 统一中转：带 endpoint/key/model → 「自备 API」（不限次、不占公共额度）；
+            # 不带 → 公共体验通道（服务端配置的密钥 + 按账号每日限额）。
+            # /api/ai/explain 保留为公共通道的旧路径别名，缓存过的旧页面照旧能用。
+            own = path == "/api/ai/proxy" and any(
+                str(body.get(k) or "").strip() for k in ("endpoint", "key", "model"))
+            if own:
+                target = ai_own_target(body.get("endpoint"), body.get("key"), body.get("model"),
+                                       body.get("temperature"))
+            else:
+                cfg = ai_proxy_config()
+                if not cfg["enabled"]:
+                    raise ApiError(503, "公共 AI 通道未配置，请在「我的」填写自己的 API")
+                allowed, _used = ai_usage_consume(user["username"], cfg["daily_limit"])
+                if not allowed:
+                    raise ApiError(429, "今日 AI 解析体验额度已用完")
+                day = datetime.now(TZ).date().isoformat()
+                target = {"endpoint": cfg["endpoint"], "key": cfg["key"],
+                          "model": cfg["model"], "temperature": cfg["temperature"]}
             payload = {
-                "model": cfg["model"],
+                "model": target["model"],
                 "stream": True,
                 "messages": [
                     {"role": "system", "content": "你是临床医学考试辅导老师，回答准确、简洁、只说中文。"},
@@ -1244,16 +1378,19 @@ class AppHandler(SimpleHTTPRequestHandler):
             }
             # 温度可选：有些模型只接受固定值（如 kimi-k3.2-flash 只允许 1），
             # 所以不写死默认值，配了才发，没配就用上游默认。
-            if cfg["temperature"] is not None:
-                payload["temperature"] = cfg["temperature"]
+            if target["temperature"] is not None:
+                payload["temperature"] = target["temperature"]
             payload = json.dumps(payload, ensure_ascii=False,
                                  separators=(",", ":")).encode("utf-8")
+            # 诊断日志：只留「哪条通道 + 上游主机」，不打 Key、不打 prompt
+            print("[ai.relay] %s -> %s" % ("own" if own else "public",
+                                           urlparse(target["endpoint"]).hostname or "?"))
             req = urllib.request.Request(
-                cfg["endpoint"] + "/chat/completions",
+                target["endpoint"] + "/chat/completions",
                 data=payload,
                 headers={
                     "Content-Type": "application/json",
-                    "Authorization": "Bearer " + cfg["key"],
+                    "Authorization": "Bearer " + target["key"],
                     "Accept": "text/event-stream",
                 },
                 method="POST",
@@ -1273,13 +1410,24 @@ class AppHandler(SimpleHTTPRequestHandler):
                         got_data = True
                         self.wfile.write(chunk)
                         self.wfile.flush()
-                    if not got_data:
+                    if not got_data and day:
                         ai_usage_refund(user["username"], day)
                 return None
             except (BrokenPipeError, ConnectionResetError):
                 return None
+            except urllib.error.HTTPError as e:
+                if day:
+                    ai_usage_refund(user["username"], day)
+                detail = ""
+                try:
+                    detail = e.read(200).decode("utf-8", "replace")
+                except Exception:
+                    pass
+                print("[ai.relay] 上游 HTTP %s %s" % (e.code, detail[:200]))
+                raise ApiError(502, "AI 服务返回 %s，请检查 Key、模型名与端点" % e.code)
             except Exception:
-                ai_usage_refund(user["username"], day)
+                if day:
+                    ai_usage_refund(user["username"], day)
                 raise ApiError(502, "AI 服务暂时不可用，请稍后重试")
 
         # ---- 用户认证 ----
@@ -1333,6 +1481,20 @@ class AppHandler(SimpleHTTPRequestHandler):
             updated = store.update_user_password(row["username"], hash_password(newp))
             store.delete_user_other_sessions(row["username"], token_hash(self.cookie_token(COOKIE_USER)))
             return {"ok": True, "user": user_public(updated or store.find_user(row["username"]))}
+
+        # 学生对 AI 自查结论「可能有问题」的质疑上报：只做记录，不改题、不改判分
+        if method == "POST" and path == "/api/user/doubt":
+            row = self.require_user()
+            body = self.read_json()
+            bank = str(body.get("bank") or "").strip()[:40]
+            qid = str(body.get("qid") if body.get("qid") is not None else "").strip()[:20]
+            if not bank or not qid:
+                raise ApiError(400, "缺少题库或题号")
+            no = str(body.get("no") if body.get("no") is not None else "").strip()[:20]
+            verdict = str(body.get("verdict") or "bad").strip()[:20]
+            reason = " ".join(str(body.get("reason") or "").split())[:600]
+            store.add_doubt(bank, qid, no, row["username"], verdict, reason)
+            return {"ok": True}
 
         # ---- 进度同步 ----
         if method == "GET" and path == "/api/state":
@@ -1495,6 +1657,32 @@ class AppHandler(SimpleHTTPRequestHandler):
                       "target": r.get("target") or "", "ip": r.get("ip") or "",
                       "detail": r.get("detail") or ""} for r in rows]
             return {"ok": True, "items": items}
+
+        # 「AI 自查可疑题」：学生自查被判「可能有问题」时的上报，按题库 + 题号聚合
+        if method == "GET" and path == "/api/admin/doubts":
+            self.require_admin()
+            try:
+                limit = min(200, max(1, int((query.get("limit") or ["80"])[0])))
+            except Exception:
+                limit = 80
+            try:
+                days = min(365, max(0, int((query.get("days") or ["0"])[0])))
+            except Exception:
+                days = 0
+            since = None
+            if days:
+                since = time.strftime("%Y-%m-%dT%H:%M:%SZ",
+                                      time.gmtime(time.time() - days * 86400))
+            try:
+                rows = store.list_doubts(since, 5000)
+            except Exception:
+                # 云库没跑迁移时 ai_doubts 不存在：返回空汇总，页面显示「暂无」
+                traceback.print_exc()
+                rows = []
+            data = aggregate_doubts(rows, limit)
+            data["ok"] = True
+            data["days"] = days
+            return data
 
         if method == "POST" and path == "/api/admin/users":
             caller = self.require_admin()["username"]

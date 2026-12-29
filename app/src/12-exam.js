@@ -437,6 +437,11 @@ function runSelfTest(){
     ok(typeof cramPool === "function" && typeof cramHTML === "function" && typeof cramStart === "function",
        "冲刺 30 分钟视图存在");
     ok(typeof runAIFollow === "function", "AI 追问入口存在");
+    ok(typeof runAICheck === "function" && typeof buildAiCheckPrompt === "function",
+       "AI 题目自查入口存在");
+    ok(aiCheckVerdict("结论：可能没问题\n理由一") === "ok"
+       && aiCheckVerdict("结论：可能有问题\n题干缺前提") === "bad",
+       "自查结论判定方向正确");
     ok(reviewQuitLabel() === "重练", "退出按钮文案兜底为重练");
     var _hay = document.documentElement.innerHTML;
     // 断言字符串本身会被打包进页面，必须拼接后再查，否则 instanceof 自己匹配自己（历史误报）

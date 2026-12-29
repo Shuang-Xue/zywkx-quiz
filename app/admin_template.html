@@ -181,6 +181,22 @@ td.ops{white-space:nowrap}
 .audit-li .a{flex:0 0 auto;color:#8a5a3a;background:#f6f0e4;border-radius:4px;padding:0 5px}
 .audit-li .a.bad{background:#fdeceb;color:#b23a2e}
 .audit-li .d{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+/* AI 自查可疑题（v3.9.5）：一行一题，题号 + 人数/次数 + 最近理由 */
+.doubt-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:10px 0 8px}
+.doubt-head .dsc{font-size:11.5px}
+.doubt-head select{height:30px;font-size:12px;border-radius:8px;border:1px solid var(--line-soft);background:var(--card-2);color:var(--ink);padding:0 6px}
+.doubt-list{display:flex;flex-direction:column;gap:6px;max-height:360px;overflow:auto}
+.doubt-li{display:flex;gap:10px;align-items:baseline;font-size:12px;color:var(--ink2);
+  padding:8px 10px;border:1px solid var(--line-soft);border-radius:10px;background:var(--card-2)}
+.doubt-li .bk{flex:0 0 auto;color:#8a5a3a;background:#f6f0e4;border-radius:4px;padding:0 5px}
+.doubt-li .qn{flex:0 0 auto;color:var(--ink);font-variant-numeric:tabular-nums}
+.doubt-li .dr{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doubt-li .dn{flex:0 0 auto;color:var(--accent);font-variant-numeric:tabular-nums}
+.doubt-li .dt{flex:0 0 auto;color:var(--ink3);font-variant-numeric:tabular-nums}
+@media (max-width:640px){
+  .doubt-li{flex-wrap:wrap}
+  .doubt-li .dr{flex:1 1 100%;white-space:normal}
+}
 /* 弹窗 */
 .mask{position:fixed;inset:0;background:rgba(30,24,18,.42);display:flex;align-items:center;justify-content:center;
   padding:18px;z-index:60}
@@ -507,6 +523,22 @@ footer.note,.hint{color:var(--ink-4)}
     <div class="audit-list" id="auditList"></div>
   </section>
 
+  <section class="card" style="margin-top:12px">
+    <h2>AI 自查可疑题 <span class="tag">学生自查判为「可能有问题」的题，按题库聚合</span></h2>
+    <div class="doubt-head">
+      <span class="dsc" style="margin:0">人数指独立质疑过的账号数，同一账号重复质疑只算一次</span>
+      <span class="spacer"></span>
+      <span class="pill" id="doubtTip">—</span>
+      <select id="doubtDays" title="统计窗口">
+        <option value="0">全部时间</option>
+        <option value="7">近 7 天</option>
+        <option value="30">近 30 天</option>
+        <option value="90">近 90 天</option>
+      </select>
+    </div>
+    <div class="doubt-list" id="doubtList"></div>
+  </section>
+
   <footer class="note" id="note"></footer>
 </div>
 
@@ -601,6 +633,7 @@ function enterDash(r){
   loadStats();
   loadUsers(1);
   loadAudit();
+  loadDoubts();
   clearInterval(tmr);
   tmr = setInterval(function(){ if(!document.hidden){ loadStats(true); } }, 60000);
   // 初始密码（自动生成或环境变量指定）首次登录强制改密
@@ -1015,11 +1048,50 @@ async function loadAudit(){
   }
 }
 
+/* ---------- AI 自查可疑题（v3.9.5） ---------- */
+/* 学生点「题目有没有可能出错？」且 AI 判为「可能有问题」时上报；这里按题库 + 题号
+   聚合成清单，人数优先排序（多人独立质疑比单人反复点更值得先看）。 */
+var BANK_NAMES = {};
+(BANKS || []).forEach(function(b){ BANK_NAMES[b.id] = b.name || b.id; });
+function bankLabel(id){
+  var base = String(id || "").split("@")[0];
+  return BANK_NAMES[base] || base || "未知题库";
+}
+async function loadDoubts(){
+  var days = $("doubtDays") ? $("doubtDays").value : "0";
+  try{
+    var r = await adminReq("GET", "/api/admin/doubts?limit=80&days=" + encodeURIComponent(days));
+    var list = r.items || [];
+    var tip = r.rows ? ("共 " + r.rows + " 条质疑 · " + r.total + " 道可疑题") : "暂无质疑";
+    if((r.banks || []).length) tip += " · " + r.banks.map(function(b){ return bankLabel(b.bank) + " " + b.count; }).join(" / ");
+    $("doubtTip").textContent = tip;
+    $("doubtList").innerHTML = list.length ? list.map(function(x){
+      var rea = (x.reasons && x.reasons[0] && x.reasons[0].reason) || "";
+      var qn = "第 " + (x.no || x.qid) + " 题";
+      var dn = x.userCount > 1
+        ? (x.userCount + " 人 · " + x.count + " 次")
+        : (x.count + " 次质疑");
+      var title = rea + (x.users && x.users.length ? "\n质疑账号：" + x.users.join("、") : "");
+      return '<div class="doubt-li">' +
+             '<span class="bk">' + esc(bankLabel(x.bank)) + '</span>' +
+             '<span class="qn">' + esc(qn) + '</span>' +
+             '<span class="dr" title="' + esc(title) + '">' + esc(rea || "（未留下理由）") + '</span>' +
+             '<span class="dn">' + esc(dn) + '</span>' +
+             '<span class="dt">' + esc(fmtTime(x.lastTs)) + '</span></div>';
+    }).join("") : '<div class="empty">还没有学生质疑过题目</div>';
+  }catch(e){
+    if(e.status === 401){ showLogin(); return; }
+    $("doubtTip").textContent = "读取失败";
+    $("doubtList").innerHTML = '<div class="empty">可疑题汇总读取失败</div>';
+  }
+}
+
 /* ---------- bind ---------- */
 $("btnLogin").addEventListener("click", doLogin);
 $("pass").addEventListener("keydown", function(e){ if(e.key === "Enter") doLogin(); });
 $("user").addEventListener("keydown", function(e){ if(e.key === "Enter") $("pass").focus(); });
-$("btnRefresh").addEventListener("click", function(){ loadStats(false); loadUsers(); loadAudit(); });
+$("btnRefresh").addEventListener("click", function(){ loadStats(false); loadUsers(); loadAudit(); loadDoubts(); });
+$("doubtDays").addEventListener("change", loadDoubts);
 $("btnPwd").addEventListener("click", function(){ openPwdDialog(false); });
 $("btnOut").addEventListener("click", doLogout);
 $("btnImport").addEventListener("click", importUsers);

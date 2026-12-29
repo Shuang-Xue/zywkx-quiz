@@ -279,6 +279,82 @@ class ServerApiTest(unittest.TestCase):
         st, body = self.anon.post("/api/user/login", {"username": "t_stu3", "password": "NewPass999"})
         self.assertEqual(st, 200, body)
 
+    # ---------- 10. 自备 API 中转（跨域绕行 + SSRF 防护） ----------
+    def test_10_ai_own_key_relay(self):
+        # 注意：self.anon 在前面的用例里登录过账号，这里必须用全新客户端测未登录
+        fresh = Api(self.base)
+        st, body = fresh.post("/api/ai/proxy",
+                              {"endpoint": "https://api.openai.com/v1", "key": "sk-x", "model": "m", "prompt": "hi"})
+        self.assertEqual(st, 401, body)  # 未登录不能白用本站当中转
+
+        stu = Api(self.base)
+        st, body = stu.post("/api/user/login", {"username": "t_stu1", "password": "Student123"})
+        self.assertEqual(st, 200, body)
+        # 只填了部分凭据（想走自备 API 但没填全）→ 400，不能悄悄降级成公共通道
+        st, body = stu.post("/api/ai/proxy", {"endpoint": "https://api.openai.com/v1", "prompt": "hi"})
+        self.assertEqual(st, 400, body)
+        # 完全不带凭据 = 公共体验通道：未配置时 503，配置了就去打上游（200/502/429 都可能）
+        st, body = stu.post("/api/ai/proxy", {"prompt": "hi"})
+        self.assertIn(st, (200, 429, 502, 503), body)
+        # 内网/本机地址必须被拒（否则就成了 SSRF 跳板），这些地址解析不走公网 DNS
+        for ep in ("http://127.0.0.1:8080/v1", "http://10.0.0.8/v1", "http://localhost:11434/v1"):
+            st, body = stu.post("/api/ai/proxy",
+                                {"endpoint": ep, "key": "k", "model": "m", "prompt": "hi"})
+            self.assertEqual(st, 400, (ep, body))
+        # 非 http(s) 协议拒绝
+        st, body = stu.post("/api/ai/proxy",
+                            {"endpoint": "file:///etc/passwd", "key": "k", "model": "m", "prompt": "hi"})
+        self.assertEqual(st, 400, body)
+
+
+    # ---------- 11. AI 自查质疑聚合 ----------
+    def test_11_doubt_aggregation(self):
+        # 未登录不能上报（否则任何人都能刷可疑题排行）
+        fresh = Api(self.base)
+        st, body = fresh.post("/api/user/doubt", {"bank": "waike", "qid": 1, "reason": "x"})
+        self.assertEqual(st, 401, body)
+
+        for name in ("t_doubt1", "t_doubt2"):
+            st, body = self.admin.post("/api/admin/users",
+                                       {"username": name, "password": "Doubt123"})
+            self.assertEqual(st, 200, body)
+        a, b = Api(self.base), Api(self.base)
+        for cli, name in ((a, "t_doubt1"), (b, "t_doubt2")):
+            st, body = cli.post("/api/user/login", {"username": name, "password": "Doubt123"})
+            self.assertEqual(st, 200, body)
+
+        # 缺题库/题号要报 400，不能写进一条空记录
+        st, body = a.post("/api/user/doubt", {"bank": "waike"})
+        self.assertEqual(st, 400, body)
+
+        # 同一题被两个账号各质疑两次 → 合成一条：2 人 4 次
+        for cli in (a, a, b, b):
+            st, body = cli.post("/api/user/doubt",
+                                {"bank": "waike", "qid": 12, "no": 14, "reason": "解析结论挂错选项"})
+            self.assertEqual(st, 200, body)
+        st, body = b.post("/api/user/doubt",
+                          {"bank": "neike_xt", "qid": 900, "no": 900, "reason": "题干缺前提"})
+        self.assertEqual(st, 200, body)
+
+        # 学生不能看汇总
+        st, body = a.get("/api/admin/doubts")
+        self.assertEqual(st, 401, body)
+
+        st, body = self.admin.get("/api/admin/doubts")
+        self.assertEqual(st, 200, body)
+        self.assertEqual(body["total"], 2, body)
+        self.assertEqual(body["rows"], 5, body)
+        top = body["items"][0]
+        self.assertEqual((top["bank"], top["qid"], top["count"]), ("waike", "12", 4), top)
+        self.assertEqual(top["userCount"], 2, top)
+        self.assertEqual(len(top["users"]), 2, top)
+        self.assertTrue(top["reasons"], top)
+        self.assertEqual(body["banks"][0], {"bank": "waike", "count": 1}, body["banks"])
+        # 时间窗口之外查不到（1 天前的数据不该出现）
+        st, body = self.admin.get("/api/admin/doubts?days=1")
+        self.assertEqual(st, 200, body)
+        self.assertEqual(body["total"], 2, body)
+
 
 if __name__ == "__main__":
     unittest.main()

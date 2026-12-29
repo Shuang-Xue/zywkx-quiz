@@ -167,3 +167,37 @@ BEGIN
     EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE public.audit_log_id_seq TO service_role';
   END IF;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- AI 自查可疑题（v3.9.5）：学生自查被判「可能有问题」时的质疑明细，
+-- 后台按 (bank, qid) 聚合成可疑题清单。只新增表。
+-- 与 migrations/20261229_120000_ai_doubts.sql 等价，重复执行安全。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.ai_doubts(
+  id       bigserial PRIMARY KEY,
+  ts       timestamptz NOT NULL DEFAULT now(),
+  bank     text NOT NULL DEFAULT '',
+  qid      text NOT NULL,
+  no       text NOT NULL DEFAULT '',
+  username text NOT NULL DEFAULT '',
+  verdict  text NOT NULL DEFAULT '',
+  reason   text NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_ai_doubts_ts ON public.ai_doubts(ts DESC);
+CREATE INDEX IF NOT EXISTS idx_ai_doubts_bank ON public.ai_doubts(bank, qid);
+
+ALTER TABLE public.ai_doubts ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    EXECUTE 'REVOKE ALL ON public.ai_doubts FROM anon';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    EXECUTE 'REVOKE ALL ON public.ai_doubts FROM authenticated';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    EXECUTE 'GRANT ALL ON public.ai_doubts TO service_role';
+    EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE public.ai_doubts_id_seq TO service_role';
+  END IF;
+END $$;

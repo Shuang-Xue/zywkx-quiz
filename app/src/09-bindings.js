@@ -34,6 +34,8 @@ function bindQuestion(){
   });
   var ag = document.getElementById("btnAiAgain");
   if(ag) ag.addEventListener("click", function(){ if(st.cur != null) runAIFollow(byId.get(st.cur)); });
+  var ck = document.getElementById("btnAiCheck");
+  if(ck) ck.addEventListener("click", function(){ if(st.cur != null) runAICheck(byId.get(st.cur)); });
   bindTagClicks();
 }
 function bindEnd(){

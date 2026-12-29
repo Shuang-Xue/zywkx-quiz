@@ -243,7 +243,9 @@ function feedbackHTML(q){
   if(aiReady()){
     aiBlock = '<div class="aiwrap"><button class="btn ghost sm" id="btnAI" type="button">✨ AI 增强解析</button>'
             + '<div class="aiout" id="aiOut" hidden></div>'
-            + '<button class="btn ghost sm" id="btnAiAgain" type="button" hidden>我还是不懂，换个说法</button></div>';
+            + '<button class="btn ghost sm" id="btnAiAgain" type="button" hidden>我还是不懂，换个说法</button>'
+            + '<button class="btn ghost sm" id="btnAiCheck" type="button">🔍 题目有没有可能出错？</button>'
+            + '<div class="aiout" id="aiCheckOut" hidden></div></div>';
   }
   var aiNote = "";
   if(q.ex){
@@ -305,7 +307,9 @@ function memoHTML(){
   var aiBlock = aiReady()
     ? '<div class="aiwrap"><button class="btn ghost sm" id="btnAI" type="button">✨ AI 增强解析</button>'
       + '<div class="aiout" id="aiOut" hidden></div>'
-            + '<button class="btn ghost sm" id="btnAiAgain" type="button" hidden>我还是不懂，换个说法</button></div>'
+            + '<button class="btn ghost sm" id="btnAiAgain" type="button" hidden>我还是不懂，换个说法</button>'
+            + '<button class="btn ghost sm" id="btnAiCheck" type="button">🔍 题目有没有可能出错？</button>'
+            + '<div class="aiout" id="aiCheckOut" hidden></div></div>'
     : '';
   var fb = '<div class="fb">'
     + '<div class="verdict ok"><span class="ico">✓</span>正确答案 ' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</div>'
@@ -357,6 +361,8 @@ function bindMemo(){
   });
   var ag = document.getElementById("btnAiAgain");
   if(ag) ag.addEventListener("click", function(){ if(st.memoId != null) runAIFollow(byId.get(st.memoId)); });
+  var ck = document.getElementById("btnAiCheck");
+  if(ck) ck.addEventListener("click", function(){ if(st.memoId != null) runAICheck(byId.get(st.memoId)); });
   var cs = document.getElementById("btnCramStart");
   if(cs) cs.addEventListener("click", cramStart);
   bindTagClicks();

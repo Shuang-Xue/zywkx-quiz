@@ -271,28 +271,53 @@ async function readSSEStream(res, out){
   return text;
 }
 async function streamAI(cfg, q, out, prompt){
-  var res = await fetch(cfg.endpoint + "/chat/completions", {
+  var text = prompt || buildAiPrompt(q);
+  // 离线单文件版 / 纯静态演示版没有本站服务端，只能浏览器直连（会受厂商跨域限制）
+  if(OFFLINE || DEMO){
+    var res = await fetch(cfg.endpoint + "/chat/completions", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.key },
+      body: JSON.stringify({
+        model: cfg.model,
+        stream: true,
+        temperature: 0.3,
+        messages: [
+          { role: "system", content: "你是临床医学考试辅导老师，回答准确、简洁、只说中文。" },
+          { role: "user", content: text }
+        ]
+      })
+    });
+    if(!res.ok){
+      var msg = "";
+      try{ msg = (await res.text()).slice(0, 90); }catch(e){}
+      throw new Error("HTTP " + res.status + (msg ? "：" + msg : ""));
+    }
+    return readSSEStream(res, out);
+  }
+  // 在线版：自备 API 也走本站服务端中转，绕开厂商不返回 CORS 头导致的失败
+  var r2 = await fetch("/api/ai/proxy", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: "Bearer " + cfg.key },
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
+      endpoint: cfg.endpoint,
+      key: cfg.key,
       model: cfg.model,
-      stream: true,
-      temperature: 0.3,
-      messages: [
-        { role: "system", content: "你是临床医学考试辅导老师，回答准确、简洁、只说中文。" },
-        { role: "user", content: prompt || buildAiPrompt(q) }
-      ]
+      prompt: text
     })
   });
-  if(!res.ok){
-    var msg = "";
-    try{ msg = (await res.text()).slice(0, 90); }catch(e){}
-    throw new Error("HTTP " + res.status + (msg ? "：" + msg : ""));
+  if(!r2.ok){
+    var data = null;
+    try{ data = await r2.json(); }catch(e){}
+    var err = new Error((data && (data.message || data.error)) || ("HTTP " + r2.status));
+    err.status = r2.status;
+    throw err;
   }
-  return readSSEStream(res, out);
+  return readSSEStream(r2, out);
 }
 async function streamAIProxy(q, out, prompt){
-  var res = await fetch("/api/ai/explain", {
+  // 公共体验通道：不带任何凭据，由服务端用自己的密钥中转并计额度
+  var res = await fetch("/api/ai/proxy", {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
@@ -346,6 +371,7 @@ async function runAI(q, regen){
       toast("已生成 AI 解析");
     }
   }catch(e){
+    console.warn("[ai] 生成失败 status=" + (e && e.status) + " msg=" + (e && e.message) + " own=" + useOwn);
     if(!useOwn && e && e.status === 429){
       openQuotaModal();
     }
@@ -354,9 +380,14 @@ async function runAI(q, regen){
       var raw = (e && e.message === "EMPTY_REPLY")
         ? "模型没有返回内容，请检查模型名与端点"
         : esc(e && e.message ? e.message : "网络或跨域问题");
-      detail = "生成失败：" + raw + '<br>常见原因：端点不支持浏览器跨域、Key 无效、模型名不对。';
+      detail = "生成失败：" + raw + '<br>常见原因：Key 无效、模型名不对、端点地址写错。'
+        + '在线版由本站服务端中转，不受厂商浏览器跨域限制。';
     }else if(e && e.status === 429){
       detail = "今天的 AI 解析体验额度已用完，也可在「我的」填写自己的 API。";
+    }else if(e && e.status === 401){
+      detail = "登录状态已过期，请重新登录后再试。";
+    }else if(e && e.status === 503){
+      detail = "公共 AI 通道未配置，请在「我的 → 我的 AI API」填写自己的端点、Key 与模型。";
     }else{
       detail = "生成失败，请稍后重试；生成失败不扣次数。也可在「我的」填写自己的 API。";
     }
@@ -394,14 +425,117 @@ async function runAIFollow(q){
     aiOutSet(ck, text);
     if(!useOwn) refreshAiStatus();
   }catch(e){
+    console.warn("[ai] 换个说法失败 status=" + (e && e.status) + " msg=" + (e && e.message) + " own=" + useOwn);
     if(!useOwn && e && e.status === 429) openQuotaModal();
-    out.innerHTML = '<span class="aierr">'
-      + ((!useOwn && e && e.status === 429)
-          ? "今天的 AI 解析体验额度已用完，也可在「我的」填写自己的 API。"
-          : "换个说法失败了，请稍后重试（失败不扣次数）。")
-      + '</span>';
+    var why = "换个说法失败了，请稍后重试（失败不扣次数）。";
+    if(!useOwn && e && e.status === 429) why = "今天的 AI 解析体验额度已用完，也可在「我的」填写自己的 API。";
+    else if(e && e.status === 401) why = "登录状态已过期，请重新登录后再试。";
+    else if(e && e.status === 503) why = "公共 AI 通道未配置，请在「我的 → 我的 AI API」填写自己的端点、Key 与模型。";
+    out.innerHTML = '<span class="aierr">' + why + '</span>';
   }finally{
     btn.disabled = false;
     if(ai){ ai.disabled = false; ai.textContent = "✨ 重新生成"; }
+  }
+}
+
+/* ---------- AI 题目自查：题目有没有可能出错（v3.9.4） ---------- */
+/* 题库是脚本从试卷抽出来的，历史上出现过「题干残缺」「解析正文正确但结论挂错选项」
+ * 「混进非本库题目」等缺陷。学生觉得答案别扭时，可以让 AI 以命题审核的角度核对
+ * 题干 / 选项 / 题库答案 / 解析是否自相矛盾，再决定要不要「报错」反馈。
+ * 结论只作提示：不改题、不改判分、不进统计，最终以管理员核实为准。 */
+function buildAiCheckPrompt(q){
+  var opts = q.options.map(function(o, i){ return LETTERS[i] + "．" + o; }).join("\n");
+  var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
+  var bk = BANK_MAP[st.activeBank] || {};
+  return "请以医学考试命题审核老师的身份，核对下面这道单选题本身有没有出题缺陷。"
+    + "不要默认它是对的，也不要为了让题库答案成立而编造理由。\n\n"
+    + "题库：" + (bk.name || "未知") + "　题号：" + q.no + "\n"
+    + "题干：" + stem + "\n"
+    + "选项：\n" + opts + "\n"
+    + "题库给出的答案：" + LETTERS[q.answer] + "．" + q.options[q.answer] + "\n"
+    + (q.ex ? "题库自带解析：" + unescapeEx(q.ex) + "\n" : "题库没有提供解析。\n")
+    + (q.off ? "注意：这道题已被标注「可能非本库题目（" + q.off + "）」，请判断它是否属于本学科。\n" : "")
+    + (q.fimg ? "注意：这道题缺少配图，题干可能依赖一张影像或示意图。\n" : "")
+    + "\n请依次核对：\n"
+    + "1. 题干是否残缺、是否缺前提（例如只写「其」「上述」「该患者」却没有病例信息），是否缺少解题必需的关键信息；\n"
+    + "2. 选项是否存在两个都成立、互相重复、全部错误或没有正确答案的情况；\n"
+    + "3. 题库答案是不是真的最优解，与选项内容、教材结论是否一致；\n"
+    + "4. 题库解析的结论有没有挂到错误的选项上（正文讲的是 A，结论却标 B 这类错位）。\n\n"
+    + "输出格式（严格照做）：\n"
+    + "第一行只写「结论：可能没问题」或「结论：可能有问题」；\n"
+    + "之后分条说明理由，每条不超过 40 字，最多 4 条；\n"
+    + "若可能有问题，最后一句写「建议反馈给管理员」。\n"
+    + "全文 120 至 250 字，纯中文，不使用 Markdown 符号与小标题。";
+}
+/* 从回答开头判断结论倾向：openai 兼容模型常会把「结论」写成一句话，不能只看关键词顺序 */
+function aiCheckVerdict(text){
+  var head = String(text || "").replace(/^\s+/, "").slice(0, 60);
+  if(/可能没问题|没有(明显)?问题|无问题|不属于.*问题|应为正确/.test(head)) return "ok";
+  if(/可能有问题|存在问题|有缺陷|有误|疑似|建议反馈/.test(head)) return "bad";
+  return "";
+}
+/* 把「可能有问题」的自查结论上报到后台，供管理员汇总成可疑题清单。
+   同一台设备同一题一天只报一次；上报失败静默，绝不影响刷题。 */
+function reportAiDoubt(q, text){
+  if(!q) return;
+  var key = "zywkx_doubt_" + st.activeBank + "_" + q.id;
+  var today = new Date().toISOString().slice(0, 10);
+  try{ if(localStorage.getItem(key) === today) return; localStorage.setItem(key, today); }catch(e){}
+  var lines = String(text || "").split("\n").map(function(s){ return s.trim(); })
+    .filter(function(s){ return s && !/^结论[:：]/.test(s); });
+  apiReq("POST", "/api/user/doubt", {
+    bank: st.activeBank, qid: q.id, no: q.no, verdict: "bad",
+    reason: lines.join("；").slice(0, 600)
+  }).catch(function(e){ console.warn("[ai] 质疑上报失败 status=" + (e && e.status)); });
+}
+function renderAiCheck(out, q, text){
+  var v = aiCheckVerdict(text);
+  var chip = v === "ok" ? '<span class="aichip ok">可能没问题</span>'
+    : v === "bad" ? '<span class="aichip bad">可能有问题</span>' : "";
+  var body = text;
+  if(chip){
+    var stripped = String(text).replace(/^\s*结论[:：][^\n]*\n?/, "");
+    if(stripped.trim()) body = stripped;
+  }
+  out.hidden = false;
+  out.innerHTML = chip + '<div class="aicktext">' + esc(body) + '</div>'
+    + (v === "bad" ? '<button class="linkbtn" id="btnCheckReport" type="button">反馈给管理员（附带题库与题号）</button>' : "");
+  var r = document.getElementById("btnCheckReport");
+  if(r) r.addEventListener("click", function(){ openReport(q.id); });
+  if(v === "bad") reportAiDoubt(q, text);
+}
+async function runAICheck(q){
+  if(!q) return;
+  var out = document.getElementById("aiCheckOut");
+  var btn = document.getElementById("btnAiCheck");
+  if(!out || !btn) return;
+  if(!aiReady()){ toast("AI 解析暂不可用，请在「我的」配置自己的 API"); return; }
+  var ck = st.activeBank + ":" + q.id + "|check";
+  var useOwn = aiUsingOwn();
+  // 核过一次就存本机，再点不重复消耗次数（换题或清缓存后才会重新问）
+  var hit = aiCache[ck] || aiOutGet(ck);
+  if(hit){ renderAiCheck(out, q, hit); return; }
+  var prompt = buildAiCheckPrompt(q);
+  out.hidden = false;
+  out.textContent = "正在核对题干、选项与答案是否自相矛盾…";
+  btn.disabled = true;
+  try{
+    var text = useOwn ? await streamAI(aiCfg(), q, out, prompt) : await streamAIProxy(q, out, prompt);
+    if(!text) throw new Error("EMPTY_REPLY");
+    aiCache[ck] = text;
+    aiOutSet(ck, text);
+    renderAiCheck(out, q, text);
+    if(!useOwn) refreshAiStatus();
+  }catch(e){
+    console.warn("[ai] 题目自查失败 status=" + (e && e.status) + " msg=" + (e && e.message) + " own=" + useOwn);
+    if(!useOwn && e && e.status === 429) openQuotaModal();
+    var why;
+    if(!useOwn && e && e.status === 429) why = "今天的 AI 解析体验额度已用完，也可在「我的」填写自己的 API。";
+    else if(e && e.status === 401) why = "登录状态已过期，请重新登录后再试。";
+    else if(e && e.status === 503) why = "公共 AI 通道未配置，请在「我的 → 我的 AI API」填写自己的端点、Key 与模型。";
+    else why = "核对失败，请稍后重试（失败不扣次数）。";
+    out.innerHTML = '<span class="aierr">' + why + '</span>';
+  }finally{
+    btn.disabled = false;
   }
 }
