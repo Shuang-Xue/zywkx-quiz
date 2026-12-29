@@ -4,6 +4,33 @@
 
 ---
 
+## v3.9.6 — 2026-12-29
+
+### 安全
+- **AI 中转 SSRF 加固**（`server.py`）：`ai_own_target()` 补 `ip.is_unspecified`（`0.0.0.0` / `::` 在 Linux 上就是本机，原判断只查 private/loopback 会漏）；中转改用自定义 `_NoRedirect` opener，上游只要回 3xx 直接拒绝——原来的 `urlopen` 默认跟随重定向，「公网地址 302 到 `127.0.0.1` / `169.254.169.254`」可以绕过前置 IP 校验。上游错误体写日志前过 `_scrub()`，抹掉 Bearer/sk- 形态的密钥片段。
+- **公共 AI 额度改为「连上上游再扣」**：原来先扣额度再发请求，连接超时这条路径既不退额度也不回 200，用户当天的次数白扣；现在 429 的语义也只在真正用满时出现。
+- **质疑上报服务端去重与限额**（`POST /api/user/doubt`）：前端那条「同设备同题一天一次」存在 localStorage 里，脚本刷接口可以无视；现在服务端按 `(账号, 题库, 题号, 当天)` 去重（重复上报直接返回成功但不写库），并按账号每日上限（`ZYWKX_DOUBT_DAILY`，默认 60）返回 429。`verdict` 只接受已知枚举。
+- **基础安全响应头与目录列表**（`server.py`）：`end_headers()` 统一补 `X-Content-Type-Options: nosniff` / `X-Frame-Options: DENY` / `Referrer-Policy: same-origin`；重写 `list_directory()`，`/banks/` 这类目录不再列文件名。写接口（POST/PUT/DELETE）加同源校验：浏览器带来的 `Origin` 与 `Host` 不一致直接 403（`Origin` 缺失或为 `null` 时放行，不影响命令行与预览 iframe）。
+- **代理后的真实 IP**：`client_ip()` 在「对端是内网/本机」时读 `X-Forwarded-For` / `X-Real-IP`，避免 Nginx / Meoo 反代后所有人共享一个限速桶、互相锁住登录。
+- **`deploy/install.sh` 不再写死 `admin123`**：不传 `ADMIN_PASS` 就交给 `server.py` 首次启动随机生成（与后端拒绝弱默认值的行为一致），传了弱密码直接退出；安装结束时提示去 `journalctl` 取一次性密码。
+
+### 修复
+- **跨库考点卷必现失效**（`app/src/13-tags.js`）：`tagDrill()` 先调 `closeTagPanel()`（它会把 `TAG_PANEL` 置空）再把 `TAG_PANEL` 传进 `switchBank().then()`，导致回调拿到 `null`、固定提示「当前题库没有这个考点的题」。改为进异步前先把标签名存进局部变量。
+- **冲刺自动翻页乱跳**（`app/src/14-cram.js` / `app/src/10-cloud.js`）：`ensureCramTimer()` 现在只在 `st.tab === "practice"` 时起定时器，回调里再核一次页签；`handleSessionExpired()` 与 `doLogout()` 统一走 `stopTransientTimers()` 清掉 `exTimer` / `cramTimer`，退出登录或掉线后不再每 15 秒强制 `save(); render();` 抢页面。注释同步改为「`st.cram` 只在内存，刷新即退出冲刺」（`serializeState()` 本就不含它）。
+- **模考存档键**（`app/src/12-exam.js`）：`exKey()` 从 `currentUser.name`（显示名，可改可重名）改为 `id || username`，两个同名学生不再串同一张卷；`startExam()` 题池为空时取消组卷并提示；`gradeExam()` / `submitExam()` / `examResultHTML()` 补 `!q` 判空（失效题号不再计入错题本）；`examTopicHTML()` 的板块名补 `esc()`。
+- **AI 额度弹窗显示真实额度**（`app/src/04-ai.js`）：`openQuotaModal()` 优先读服务端 `AI_SERVER_QUOTA`，公共通道下不再显示「已用 0 / 10」；`reportAiDoubt()` 的去重日期改用本地 `todayKey()`（UTC 日界在北京时间 00:00–08:00 会差一天）。
+- **练习页空值保护**（`app/src/07-render.js`）：`questionHTML()` 遇到不在当前题库的题号时给可读提示，不再 `q.stem` 抛 TypeError 白屏。
+- **登录同步时间戳**（`app/src/10-cloud.js`）：`syncOnLogin()` 采用云端进度改走 `applyRemoteState()`，不再 `save()` 把 `updatedAt` 覆盖成本地 `Date.now()`（否则本地时间永久领先，之后再也比不出云端更新）。
+- **口径与转义**：`memoDoneCount()` 改为在 `memoOrder()`（当前库、去掉缺图题）里计数，与分母一致；`exportMistakes()` 跳过失效题号并过滤文件名非法字符；`renderUpdateNotice()` 对公告条目补 `esc()`；`exportMarks()` 对昵称补 `esc()`。
+- **云库翻页稳定排序**（`server.py` 的 `SupabaseStore`）：`list_users()` / `list_states()` / `list_sessions_all()` 的翻页查询补 `order`（`username.asc` / `owner_id.asc`），超过一页时不再漏行或重复。
+- **PWA 后台页判定**（`app/pwa/sw.js`）：`isAdminPage()` 从后缀匹配改为按路径段边界判断，`/foo-admin` 不再被当成后台页。
+
+### 说明
+- 未做的两项：`_AI_USAGE` 仍是进程内字典（重启清零、多实例不共享），改成数据库记账要新增表和写入路径，留到下个版本；GitHub 上 `fix/priority-audit-v3.6.1` 分支与 PR #1 需在网页端关闭，脚本侧没有删除远端分支的凭据。
+- `runAIFollow()` 的追问文案写死「你觉得怎么改更准确」，自查场景下措辞略偏，属文案问题未改。
+
+---
+
 ## v3.9.5 — 2026-12-29
 
 ### 新增

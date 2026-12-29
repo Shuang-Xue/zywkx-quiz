@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""自建后端（备用分支）：不依赖 WorkBuddy SDK / 云服务。
+"""自建后端：不依赖 WorkBuddy SDK / 云服务。
 
 存储自动选择：
 - Meoo 全栈部署：检测到 SUPABASE_URL + SUPABASE_SERVICE_ROLE_KEY 时使用 Supabase REST（PostgreSQL）持久化
@@ -38,6 +38,11 @@ COOKIE_USER = "zywkx_sid"
 COOKIE_ADMIN = "zywkx_admin_sid"
 SESSION_SECONDS = 30 * 24 * 3600
 PBKDF2_ROUNDS = 200000
+
+# 沙箱/编辑器预览（mise run dev 注入 ZYWKX_PREVIEW=1）：Meoo 用跨域 iframe 加载预览页，
+# 响应里任何 X-Frame-Options（包括 SAMEORIGIN）都会被浏览器拦成白屏，所以预览环境不写这个头。
+# 生产部署不设该变量，照常发 DENY。
+PREVIEW_MODE = os.environ.get("ZYWKX_PREVIEW", "").strip() == "1"
 MAX_BODY = 2 * 1024 * 1024
 # 管理员登录失败限速：窗口内失败达到上限即锁定一段时间（进程内计数，重启清零）
 LOGIN_MAX_FAILS = 5
@@ -297,7 +302,10 @@ def ai_own_target(endpoint, key, model, temperature=None):
             ip = ipaddress.ip_address(info[4][0])
         except Exception:
             continue
-        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+        # is_unspecified 覆盖 0.0.0.0 / ::，Linux 上直连这两个地址就是本机，只查
+        # private/loopback 会漏（0.0.0.0 既不是 private 也不是 loopback）。
+        if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
+                or ip.is_multicast or ip.is_unspecified):
             raise ApiError(400, "端点不允许指向内网或本机地址")
     temp_out = None
     if temperature not in (None, ""):
@@ -336,6 +344,60 @@ def ai_usage_refund(username, day):
         used = int(_AI_USAGE.get(key) or 0)
         if used > 0:
             _AI_USAGE[key] = used - 1
+
+
+# ---------------- AI 中转：不跟随重定向 ----------------
+# urlopen 默认会跟 301/302/307：先给一个通过校验的公网地址，服务端 302 到
+# http://127.0.0.1:PORT/ 或 169.254.169.254（云元数据）就绕过了前置的 IP 校验。
+# 这里禁用重定向：只要上游回 3xx 就拒掉，避免「先给公网地址、再 302 到内网」绕过校验。
+# 校验与实际连接之间仍有 DNS 重绑定窗口，但最主要的一条路已经堵住。
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        print("[ai.relay] 上游重定向 code=%s -> %s，已拒绝" % (code, str(newurl)[:120]))
+        raise ApiError(400, "AI 端点不允许重定向，请直接填写最终的 API 地址")
+
+
+AI_OPENER = urllib.request.build_opener(_NoRedirect)
+
+
+def _scrub(text):
+    """上游错误体里可能回显 Bearer/Key 片段，写日志前先按常见形态抹掉。"""
+    s = str(text or "")
+    s = re.sub(r"(?i)(bearer\s+)[A-Za-z0-9._\-]{8,}", r"\1***", s)
+    s = re.sub(r"\bsk-[A-Za-z0-9._\-]{8,}", "sk-***", s)
+    s = re.sub(r"\b[A-Za-z0-9_\-]{32,}\b", "***", s)
+    return s
+
+# AI 自查质疑上报：服务端去重与限额。前端那条「同题每天一次」只存在 localStorage，
+# 脚本刷接口可以无视，所以这里按 (账号, 题库, 题号, 当天) 去重 + 每人每日上限。
+_DOUBT_MUTEX = threading.Lock()
+_DOUBT_SEEN = {}                 # {(day, username, bank, qid): 1}
+_DOUBT_COUNT = {}                # {(day, username): n}
+_DOUBT_VERDICTS = {"bad": 1}
+try:
+    _DOUBT_DAILY = max(1, int(os.environ.get("ZYWKX_DOUBT_DAILY") or 60))
+except Exception:
+    _DOUBT_DAILY = 60
+
+
+def ai_doubt_accept(username, bank, qid):
+    """返回 (是否接受, 原因)。同一账号同题同天只记一条，每人每天最多 _DOUBT_DAILY 条。"""
+    day = datetime.now(TZ).date().isoformat()
+    with _DOUBT_MUTEX:
+        stale = [k for k in _DOUBT_SEEN if k[0] != day]
+        for k in stale:
+            _DOUBT_SEEN.pop(k, None)
+        for k in [k for k in _DOUBT_COUNT if k[0] != day]:
+            _DOUBT_COUNT.pop(k, None)
+        n = int(_DOUBT_COUNT.get((day, username)) or 0)
+        if n >= max(1, _DOUBT_DAILY):
+            return False, "今天反馈的次数太多了，明天再来吧"
+        key = (day, username, bank, qid)
+        if _DOUBT_SEEN.get(key):
+            return True, "duplicate"      # 重复上报直接当成功，不写库、不计数
+        _DOUBT_SEEN[key] = 1
+        _DOUBT_COUNT[(day, username)] = n + 1
+        return True, ""
 
 
 def prepare_items(raw_items, store):
@@ -775,7 +837,8 @@ class SupabaseStore:
         return rows[0] if rows else None
 
     def list_users(self):
-        rows = self._select("users")
+        # 翻页必须有稳定 order：不带 order 时 PostgreSQL 不保证跨页顺序，超过一页就会漏行/重复
+        rows = self._select("users", {"order": "username.asc"})
         rows.sort(key=lambda r: (str(r.get("created_at") or ""), str(r.get("username") or "")), reverse=True)
         return rows
 
@@ -895,6 +958,7 @@ class SupabaseStore:
             # 云库还没建这个函数时退化为普通查询（仍然只有一次请求，不再 N+1）
             pass
         rows = self._select("sessions", {"kind": "eq." + kind, "select": "username",
+                                         "order": "username.asc",
                                          "expires_at": "gt.%d" % int(now_ts)})
         out = {}
         for r in rows:
@@ -911,7 +975,7 @@ class SupabaseStore:
         return rows[0] if rows else None
 
     def list_states(self):
-        return self._select("quiz_state")
+        return self._select("quiz_state", {"order": "owner_id.asc"})
 
     def save_state(self, owner_id, owner_name, state_text, base_rev, updated_at):
         """调用数据库函数 save_quiz_state 做原子条件更新（不依赖可能滞后的 REST 读）。"""
@@ -1310,9 +1374,42 @@ class AppHandler(SimpleHTTPRequestHandler):
         p = urlparse(self.path).path
         self.handle_api("DELETE", p) if p.startswith("/api/") else self.send_error(404)
 
+    def end_headers(self):
+        # 基础安全响应头：静态文件与 JSON 都走这里补一次
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if not PREVIEW_MODE:
+            # 预览环境跳过：跨域 iframe 会被任何 X-Frame-Options 拦掉（见 PREVIEW_MODE 注释）
+            self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Referrer-Policy", "same-origin")
+        super().end_headers()
+
+    def bad_origin(self):
+        """写接口的同源校验。
+
+        Cookie 是 SameSite=Lax（跨站 POST 本来就带不上），这里是第二道：
+        浏览器发来的 Origin 与 Host 不一致就拒。Origin 缺失（命令行/脚本）或为 null
+        （沙箱 iframe）时放行，避免误伤预览环境与接口调用。
+        """
+        origin = (self.headers.get("Origin") or "").strip()
+        if not origin or origin == "null":
+            return False
+        try:
+            o = urlparse(origin)
+        except Exception:
+            return True
+        host = (self.headers.get("Host") or "").strip()
+        if not host:
+            return True
+        if o.netloc == host:
+            return False
+        print("[security] 跨站写请求被拒 origin=%s host=%s" % (o.netloc[:80], host[:80]))
+        return True
+
     def handle_api(self, method, path):
         self._extra_cookies = []
         try:
+            if method in ("POST", "PUT", "DELETE") and self.bad_origin():
+                raise ApiError(403, "请求来源不被信任，请从本站页面操作")
             result = self.route(method, path)
             if result is not None:
                 self.send_json(result)
@@ -1325,7 +1422,32 @@ class AppHandler(SimpleHTTPRequestHandler):
             self.send_json({"ok": False, "error": "服务器内部错误", "message": "服务器内部错误"}, 500)
 
     def client_ip(self):
-        return self.client_address[0] if self.client_address else ""
+        """取真实客户端 IP。
+
+        前面套了 Nginx / Meoo 反向代理时 self.client_address 永远是代理地址，
+        直接拿它当限速键会让所有人共享一个桶、互相锁住。所以只有在「对端是内网/本机」
+        时才信任转发头（直连公网时 X-Forwarded-For 可伪造，不能用）。
+        """
+        peer = self.client_address[0] if self.client_address else ""
+        try:
+            is_proxy = ipaddress.ip_address(peer).is_private or ipaddress.ip_address(peer).is_loopback
+        except Exception:
+            is_proxy = False
+        if is_proxy:
+            for h in ("X-Forwarded-For", "X-Real-IP"):
+                raw = (self.headers.get(h) or "").split(",")[0].strip()
+                if not raw:
+                    continue
+                try:
+                    return str(ipaddress.ip_address(raw))
+                except Exception:
+                    continue
+        return peer
+
+    def list_directory(self, path):
+        # 目录不列文件名：site/banks/ 之类放的是题库 JSON，不该被随手翻出来。
+        self.send_error(404, "Not Found")
+        return None
 
     def route(self, method, path):
         store = self.store
@@ -1362,10 +1484,6 @@ class AppHandler(SimpleHTTPRequestHandler):
                 cfg = ai_proxy_config()
                 if not cfg["enabled"]:
                     raise ApiError(503, "公共 AI 通道未配置，请在「我的」填写自己的 API")
-                allowed, _used = ai_usage_consume(user["username"], cfg["daily_limit"])
-                if not allowed:
-                    raise ApiError(429, "今日 AI 解析体验额度已用完")
-                day = datetime.now(TZ).date().isoformat()
                 target = {"endpoint": cfg["endpoint"], "key": cfg["key"],
                           "model": cfg["model"], "temperature": cfg["temperature"]}
             payload = {
@@ -1396,7 +1514,14 @@ class AppHandler(SimpleHTTPRequestHandler):
                 method="POST",
             )
             try:
-                with urllib.request.urlopen(req, timeout=60) as upstream:
+                with AI_OPENER.open(req, timeout=60) as upstream:
+                    # 公共通道：连上上游之后再扣额度。以前是先扣后连，连接超时这条路径
+                    # 既不退额度也不回 200，用户当天的次数就白扣了。
+                    if not own:
+                        day = datetime.now(TZ).date().isoformat()
+                        allowed, _used = ai_usage_consume(user["username"], cfg["daily_limit"])
+                        if not allowed:
+                            raise ApiError(429, "今日 AI 解析体验额度已用完")
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-store")
@@ -1423,8 +1548,10 @@ class AppHandler(SimpleHTTPRequestHandler):
                     detail = e.read(200).decode("utf-8", "replace")
                 except Exception:
                     pass
-                print("[ai.relay] 上游 HTTP %s %s" % (e.code, detail[:200]))
+                print("[ai.relay] 上游 HTTP %s %s" % (e.code, _scrub(detail)[:200]))
                 raise ApiError(502, "AI 服务返回 %s，请检查 Key、模型名与端点" % e.code)
+            except ApiError:
+                raise
             except Exception:
                 if day:
                     ai_usage_refund(user["username"], day)
@@ -1491,9 +1618,19 @@ class AppHandler(SimpleHTTPRequestHandler):
             if not bank or not qid:
                 raise ApiError(400, "缺少题库或题号")
             no = str(body.get("no") if body.get("no") is not None else "").strip()[:20]
+            # 结论只允许已知枚举，避免把任意字符串写进后台面板
             verdict = str(body.get("verdict") or "bad").strip()[:20]
+            if verdict not in _DOUBT_VERDICTS:
+                verdict = "bad"
             reason = " ".join(str(body.get("reason") or "").split())[:600]
+            ok, why = ai_doubt_accept(row["username"], bank, qid)
+            if not ok:
+                raise ApiError(429, why)
+            if why == "duplicate":
+                print("[doubt] 重复上报（同账号同题同天）bank=%s qid=%s，已忽略" % (bank, qid))
+                return {"ok": True, "duplicate": True}
             store.add_doubt(bank, qid, no, row["username"], verdict, reason)
+            print("[doubt] 记录质疑 user=%s bank=%s qid=%s" % (row["username"], bank, qid))
             return {"ok": True}
 
         # ---- 进度同步 ----

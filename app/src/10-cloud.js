@@ -276,18 +276,26 @@ function canSync(){
 function handleSessionExpired(e){
   if(!e || e.status !== 401) return false;
   clearTimeout(pushTimer); pushTimer = null;
+  // 会话过期后模考与冲刺的定时器还在跑，会继续 save()/render() 并反复打 401
+  stopTransientTimers();
   if(retryTimer){ clearTimeout(retryTimer); retryTimer = null; }
   retryCount = 0;
   syncBlocked = true;
   if(currentUser){
     currentUser = null;
     clearInterval(restTimer);
+    if(typeof AI_DEFAULT === "object" && AI_DEFAULT){ AI_DEFAULT.available = false; AI_SERVER_QUOTA = null; }
     setSync("error", "登录已过期");
     showAuth();
     setAuthErr("登录状态已过期，请重新登录");
     toast("登录状态已过期，请重新登录");
   }
   return true;
+}
+/* 停掉和当前会话绑定的临时定时器（模考倒计时、冲刺自动翻页） */
+function stopTransientTimers(){
+  try{ clearInterval(exTimer); exTimer = null; }catch(e){}
+  try{ clearCramTimer(); }catch(e){}
 }
 
 async function pushNow(silent, force){
@@ -426,12 +434,11 @@ async function syncOnLogin(){
     var cloudNewer = !!(remote && (rRev > lRev
       || (rRev === lRev && (Number(remote.updatedAt) || 0) > (Number(st.updatedAt) || 0))));
     if(cloudNewer){
-      applyingRemote = true;
-      st = normalizeState(remote);
-      save();
-      applyingRemote = false;
-      setSync("saved");
-      lastSyncAt = Number(st.updatedAt) || 0;
+      // 统一走 applyRemoteState：它会保留云端 updatedAt 并只写本机。
+      // 这里以前直接 st = normalizeState(remote) + save()，save() 把 updatedAt 改成
+      // Date.now()，本地时间就永久领先云端，之后每次都比不出「云端更新」。
+      try{ console.log("[sync] 登录后采用云端进度 rev=" + rRev + " 本地 rev=" + lRev); }catch(e){}
+      applyRemoteState(remote);
       toast("已同步云端进度");
     }else{
       await pushNow(true);
@@ -511,6 +518,7 @@ async function doLogout(){
   if(!currentUser) return;
   if(!confirm("退出登录？进度已保存在服务器，下次登录可继续。")) return;
   clearTimeout(pushTimer); pushTimer = null;
+  stopTransientTimers();
   try{ await pushNow(true); }catch(e){}
   try{ await apiReq("POST", "/api/user/logout", {}); }catch(e){}
   currentUser = null;

@@ -380,8 +380,10 @@ function memoIndex(){
   return (st && st.memoId != null) ? ids.indexOf(st.memoId) : -1;
 }
 function memoDoneCount(){
+  // 口径要和分母 memoOrder().length 一致：只在「当前库存在且不缺图」的题里数，
+  // 否则重置/换库后残留的旧标记会让「已背 x / 共 y」出现 x > y。
   var d = st.memoDone || {};
-  return Object.keys(d).filter(function(k){ return !!d[k]; }).length;
+  return memoOrder().filter(function(x){ return !!d[x.id]; }).length;
 }
 function isMemoDone(id){
   return !!(st.memoDone && st.memoDone[id]);

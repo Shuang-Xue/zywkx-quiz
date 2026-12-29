@@ -49,8 +49,12 @@ self.addEventListener("activate", function (e) {
 });
 
 function isAdminPage(pathname) {
+  // 按路径段边界判断：以前用后缀匹配，/foo-admin 这类地址会被误判成后台页
+  const seg = String(pathname || "").split("/").filter(Boolean).pop() || "";
   for (let i = 0; i < ADMIN_PAGES.length; i++) {
-    if (pathname.slice(-ADMIN_PAGES[i].length) === ADMIN_PAGES[i]) return true;
+    const p = ADMIN_PAGES[i];
+    if (p === pathname) return true;
+    if (p.replace(/\//g, "") === seg) return true;
   }
   return false;
 }

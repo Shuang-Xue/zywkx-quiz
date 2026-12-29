@@ -4,7 +4,7 @@
 
 面向「考前一个月、碎片时间刷几题」的场景，所以前端是**零依赖单文件网页**（原生 HTML/CSS/JS 拼成一个 `index.html`），后端是**纯 Python 标准库**（`http.server` + `sqlite3`/PostgREST），不需要装任何第三方包。
 
-> 当前分支 **main**（与 `backup-selfhost` 同步）· 版本 **v3.9.5** · 改动见 [CHANGELOG.md](CHANGELOG.md)
+> 当前分支 **main**（与 `backup-selfhost` 同步）· 版本 **v3.9.6** · 改动见 [CHANGELOG.md](CHANGELOG.md)
 
 ## 快速开始
 

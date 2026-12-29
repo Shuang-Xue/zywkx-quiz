@@ -68,7 +68,10 @@ var ex = null, exLoaded = false, exKeyCached = "";
 var exTimer = null, exCount = 20, exDur = 20;
 
 function exKey(){
-  var uid = (currentUser && (currentUser.name || currentUser.id)) || "guest";
+  // 用稳定的账号标识（服务端 id 就是 username）：display_name 可改、可重名，
+  // 用它当键会出现「两个学生串同一张卷」或「改名后卷子丢」。
+  var cu = currentUser || {};
+  var uid = cu.id || cu.username || cu.name || "guest";
   var bank = (st && st.activeBank) || "none";
   return EXKEY + "_" + uid + "_" + bank;
 }
@@ -116,6 +119,13 @@ function exFmt(ms){
 function startExam(count, dur){
   // 缺图题不能进试卷（作答时看不到图，等于必错）
   var ids = shuffle(QS.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; })).slice(0, count);
+  if(!ids.length){
+    // 题池为空（题库未加载完 / 全是缺图题）时不能进卷，否则第一次 tick 就崩
+    try{ console.warn("[exam] 题池为空，已取消组卷 bank=" + st.activeBank); }catch(e){}
+    ex = null;
+    toast("当前题库还没有可用题目，请先回题库页选一个");
+    return;
+  }
   ex = { ids: ids, answers: {}, start: Date.now(), end: Date.now() + dur * 60000, idx: 0, submitted: false, dur: dur, bank: st.activeBank };
   try{ console.log("[exam] 开始考试 bank=" + st.activeBank + " 题量=" + ids.length + " 时长=" + dur + "min key=" + exKey()); }catch(e){}
   saveEx();
@@ -142,12 +152,13 @@ function tickExam(){
 }
 function gradeExam(){
   var correct = 0, wrong = [], unanswered = 0;
-  ex.ids.forEach(function(id){
+  (ex.ids || []).forEach(function(id){
     var q = byId.get(id), a = ex.answers[id];
+    if(!q){ console.warn("[exam] 题号不在当前题库 id=" + id + "，已跳过计分"); return; }
     if(a == null){ unanswered++; return; }
     if(a === q.answer) correct++; else wrong.push(id);
   });
-  return { correct: correct, wrong: wrong, unanswered: unanswered, total: ex.ids.length };
+  return { correct: correct, wrong: wrong, unanswered: unanswered, total: (ex.ids || []).length };
 }
 function submitExam(auto){
   if(!ex || ex.submitted) return;
@@ -156,6 +167,7 @@ function submitExam(auto){
   bumpTotal("practiced", ex.ids.length);
   ex.ids.forEach(function(id){
     var q = byId.get(id), a = ex.answers[id];
+    if(!q) return;                     // 题号失效时不能记错题，否则会污染错题本
     if(a == null){ bumpTotal("passed", 1); markWrong(id, null, true); }
     else if(a === q.answer){ bumpTotal("answered", 1); bumpTotal("correct", 1); bumpQ(id, true); markRight(id); }
     else { bumpTotal("answered", 1); bumpQ(id, false); markWrong(id, a, false); }
@@ -259,10 +271,10 @@ function examTopicHTML(){
   if(!rows.length) return "";
   return '<div class="sec" style="margin:16px 0 6px">失分板块 <span>点右侧按钮直接练该板块 10 题</span></div>'
     + '<div class="radar-list">' + rows.map(function(r){
-        return '<div class="rl-row"><span class="nm">' + r.name + '</span>'
-          + '<span class="tr"><i style="width:' + r.rate + '%"></i></span>'
-          + '<span class="vv">错 ' + r.miss + '</span>'
-          + '<button class="go" type="button" data-drill="' + r.name + '">练 10 题</button></div>';
+        return '<div class="rl-row"><span class="nm">' + esc(r.name) + '</span>'
+          + '<span class="tr"><i style="width:' + (Number(r.rate) || 0) + '%"></i></span>'
+          + '<span class="vv">错 ' + (Number(r.miss) || 0) + '</span>'
+          + '<button class="go" type="button" data-drill="' + esc(r.name) + '">练 10 题</button></div>';
       }).join("") + '</div>';
 }
 function examResultHTML(){
@@ -274,6 +286,7 @@ function examResultHTML(){
   if(r.wrong.length){
     wrongHtml = r.wrong.map(function(id){
       var q = byId.get(id), a = ex.answers[id];
+      if(!q) return "";                 // 题号失效：不渲染残缺条目
       return '<details class="witem"><summary><span class="qs">题库 ' + q.no + ' · '
         + esc(q.stem.replace(/^\s*【[^】]*】\s*/, "").slice(0, 40)) + '…</span><span class="arw">›</span></summary>'
         + '<div class="wbody"><div class="row">你的答案：<b style="color:var(--danger)">' + LETTERS[a] + '．' + esc(q.options[a]) + '</b></div>'

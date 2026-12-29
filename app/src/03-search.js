@@ -84,6 +84,7 @@ function exportMistakes(){
   try{ console.log("[export] 错题本 bank=" + st.activeBank + " 题数=" + ids.length); }catch(e){}
   var body = ids.map(function(id, i){
     var q = byId.get(id), m = st.mistakes[id] || {};
+    if(!q) return "";                 // 题号失效（换库/题库改版）时跳过，别让导出整页崩掉
     var opts = q.options.map(function(o, k){
       var cls = "dim";
       if(k === q.answer) cls = "ok";
@@ -137,7 +138,7 @@ function exportMistakes(){
     + '<footer>由「' + esc(bankName) + ' · 抽题练习」导出 · 建议用 Ctrl/⌘ + P 打印</footer>'
     + '</body></html>';
 
-  downloadText(doc, bankName + "错题本-" + todayKey() + ".html", "text/html");
+  downloadText(doc, bankName.replace(/[\\/:*?"<>|\s]+/g, "_") + "错题本-" + todayKey() + ".html", "text/html");
   toast("已导出 " + ids.length + " 道错题");
 }
 

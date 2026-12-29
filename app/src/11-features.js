@@ -316,7 +316,7 @@ function renderUpdateNotice(){
   var t = gel("updTitle"), s = gel("updSub"), l = gel("updList");
   if(t) t.textContent = "v" + VER + " · " + (n.title || "更新内容");
   if(s){ s.textContent = n.sub || ""; s.hidden = !n.sub; }
-  if(l) l.innerHTML = (n.items || []).map(function(x){ return "<li>" + x + "</li>"; }).join("");
+  if(l) l.innerHTML = (n.items || []).map(function(x){ return "<li>" + esc(x) + "</li>"; }).join("");
 }
 function showUpdate(){
   if(!gel("mUpdate")) return;

@@ -1,6 +1,6 @@
 /* ---------- 背题「冲刺 30 分钟」（v3.9.1） ---------- */
 /* 只抽「高频错题（按刷错次数排）+ 未背过的题」，一屏一题大字，默认自动翻页，
-   专门给考前最后一晚用。状态存在 st.cram（随账号同步，刷新不丢位置），
+   专门给考前最后一晚用。状态只放内存（st.cram 不进 serializeState，刷新即退出冲刺），
    不碰 queue / used / stats / mistakes / memoDone。 */
 var CRAM_N = 40;                 // 一次冲刺抽多少题
 var CRAM_STEP = 15000;           // 自动翻页间隔（毫秒）
@@ -54,9 +54,13 @@ function cramToggleAuto(){
 function ensureCramTimer(){
   clearCramTimer();
   if(!st.cram || !st.cram.auto) return;
+  // 只在练习页跑：切到「我的」「错题本」或弹窗打开时不许自动翻页 + 重绘
+  if(st.tab !== "practice") return;
   cramTimer = setTimeout(function(){
     cramTimer = null;
-    if(st.cram && st.cram.auto) cramNext(1);
+    if(!st.cram || !st.cram.auto) return;
+    if(st.tab !== "practice"){ console.log("[cram] 已离开练习页，自动翻页暂停"); return; }
+    cramNext(1);
   }, CRAM_STEP);
 }
 function cramHTML(){

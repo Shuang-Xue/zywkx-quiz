@@ -189,7 +189,7 @@ function exportMarks(){
     + '@media print{body{padding:0 6mm}section{page-break-inside:avoid}}'
     + '</style></head><body>'
     + '<h1><span>' + esc(bk ? bk.name : "") + '</span> · 收藏夹</h1>'
-    + '<div class="meta">共 ' + ids.length + ' 题 · ' + (st.nickname || "同学") + ' · 导出于 ' + todayKey() + '</div>'
+    + '<div class="meta">共 ' + ids.length + ' 题 · ' + esc(st.nickname || "同学") + ' · 导出于 ' + todayKey() + '</div>'
     + body
     + '</body></html>';
   downloadText(doc, "收藏夹-" + todayKey() + ".html", "text/html");

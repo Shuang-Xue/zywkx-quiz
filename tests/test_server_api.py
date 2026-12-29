@@ -327,11 +327,19 @@ class ServerApiTest(unittest.TestCase):
         st, body = a.post("/api/user/doubt", {"bank": "waike"})
         self.assertEqual(st, 400, body)
 
-        # 同一题被两个账号各质疑两次 → 合成一条：2 人 4 次
-        for cli in (a, a, b, b):
+        # 同一题被两个账号质疑 → 合成一条：2 人 2 次
+        # 重复上报（同账号同题同天）走服务端去重：返回 200 + duplicate，但不写库、不计数，
+        # 这样脚本刷接口既不会灌爆表，也刷不动后台排行。
+        for cli in (a, b):
             st, body = cli.post("/api/user/doubt",
                                 {"bank": "waike", "qid": 12, "no": 14, "reason": "解析结论挂错选项"})
             self.assertEqual(st, 200, body)
+            self.assertFalse(body.get("duplicate"), body)
+        for cli in (a, a, b):
+            st, body = cli.post("/api/user/doubt",
+                                {"bank": "waike", "qid": 12, "no": 14, "reason": "再点一次"})
+            self.assertEqual(st, 200, body)
+            self.assertTrue(body.get("duplicate"), body)
         st, body = b.post("/api/user/doubt",
                           {"bank": "neike_xt", "qid": 900, "no": 900, "reason": "题干缺前提"})
         self.assertEqual(st, 200, body)
@@ -343,9 +351,9 @@ class ServerApiTest(unittest.TestCase):
         st, body = self.admin.get("/api/admin/doubts")
         self.assertEqual(st, 200, body)
         self.assertEqual(body["total"], 2, body)
-        self.assertEqual(body["rows"], 5, body)
+        self.assertEqual(body["rows"], 3, body)
         top = body["items"][0]
-        self.assertEqual((top["bank"], top["qid"], top["count"]), ("waike", "12", 4), top)
+        self.assertEqual((top["bank"], top["qid"], top["count"]), ("waike", "12", 2), top)
         self.assertEqual(top["userCount"], 2, top)
         self.assertEqual(len(top["users"]), 2, top)
         self.assertTrue(top["reasons"], top)

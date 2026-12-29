@@ -16,7 +16,8 @@ run = "python3 -m unittest discover -s tests -v"
 
 [tasks.dev]
 depends = ["build"]
-run = "python3 server.py --host 0.0.0.0 --port 3015 --db data/dev.db --site site"
+# ZYWKX_PREVIEW=1：沙箱预览走跨域 iframe，不能带 X-Frame-Options（生产不设，照常 DENY）
+run = "ZYWKX_PREVIEW=1 python3 server.py --host 0.0.0.0 --port 3015 --db data/dev.db --site site"
 
 [tasks.start]
 depends = ["build"]

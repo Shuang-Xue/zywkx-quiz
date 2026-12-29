@@ -22,7 +22,7 @@
 | `app/admin_template.html` | 管理后台模板（占位 `/*__QIDX__*/` `/*__BANKS__*/`） |
 | `app/build.py` | 构建脚本：题库 → `site/`、`site/admin.html`、`site/banks/*.json`、PWA 资源、`docs/` |
 | `app/build_offline.py` | 生成离线单文件版 `offline/中医外科学-抽题练习-离线版.html` |
-| `app/notice.json` + `app/VERSION` | 版本号（当前 3.9.1）与更新公告（`version` 必须等于 `VERSION`） |
+| `app/notice.json` + `app/VERSION` | 版本号（当前 3.9.6）与更新公告（`version` 必须等于 `VERSION`） |
 | `app/pwa/` | `manifest.json`、`sw.js`（学生端）、`admin-manifest.json`（管理端）、图标 |
 | `server.py` | 后端：静态托管 `site/` + 全部 API + 双存储（SQLite / Supabase） |
 | `banks/` `explain/` | 题库源数据与解析（由脚本生成，不要手改 JSON） |
@@ -86,6 +86,8 @@ git push origin $NEW:refs/heads/backup-selfhost   # 35124e9..26ebb26，快进
 
 8. **`mise.toml` 不要声明 `[tools] python`**：Mise 的 `core:python` 后端要先 clone `github.com/pyenv/pyenv` 解析版本，云端镜像构建到 GitHub 偶发超时（日志里的 `Failed to install core:python@3.13 … operation timed out`），会让整次打包以 `BUILD_COMMAND_FAILED` 失败。平台基础镜像自带 `python3`（≥3.12），本项目纯标准库，tasks 直接调 `python3`；`tasks.dev` / `tasks.start` 用 `depends = ["build"]` 声明构建前置，不要把 build 写进 `run`。
 
+9. **预览不能带 `X-Frame-Options`**：Meoo 编辑器用跨域 iframe 加载预览，响应里出现任何值（含 `SAMEORIGIN`）都会白屏。`server.py` 的 `end_headers()` 用模块常量 `PREVIEW_MODE`（`ZYWKX_PREVIEW=1`）区分：`mise run dev` 的命令里注入该变量 → 不发该头且保留 `nosniff` / `Referrer-Policy`；生产不设 → 照常发 `DENY`。改安全头时两侧都要 curl 验一遍（`curl -sS -D - -o /dev/null http://127.0.0.1:3015/`）。
+
 ## 6. 功能约定（改功能前看这里）
 
 - **界面视觉系统（v3.7.0 起为「液态玻璃」Liquid Glass，`app/template.html` / `app/admin_template.html`）**：冷调极光底色（`--paper` / `--paper-deep` 冷蓝白）+ 半透明磨砂面板 + 白色高光描边 + 冷调投影。玻璃相关 token：`--card` / `--card-top` / `--card-2`（半透明白）、`--glass` / `--glass-strong` / `--glass-hi` / `--glass-line`、模糊强度 `--blur`（`saturate() blur()`）、描边 `--line` / `--line-soft` / `--line-strong`、墨色文字四阶 `--ink` / `--ink2` / `--ink3` / `--ink-4`、朱砂三阶强调 `--accent` / `--accent-hi` / `--accent-deep` + `--accent-soft`；宋体 `--serif` 用于标题题干、`--sans` 用于正文。**层次与圆角只能用 token**：投影 `--sh-1/2/3`、朱砂投影 `--sh-accent`、圆角 `--r-lg/--r-md/--r-sm`；样式改动集中在两份模板 `<style>` 末尾的 `v3.7.0 · Liquid Glass` 覆盖层（后写的同特异度规则覆盖前面的暖白纸面旧样式），不要为此重写原有 CSS。背景由 `body:before` 的四团彩色光斑（`@keyframes aurora` 缓慢漂移）+ `body:after` 白色渐变洗色构成；面板靠 `backdrop-filter` 透出光斑，`::before` 顶边白线做边缘反光。深色模式在 `[data-theme="dark"]` 覆盖同一批变量（含 `--sh-*`、`--blur`，且 `body:before` 降透明度），后台与学生端共用一套观感（后台本身无深色开关）。改样式时**不要动既有 class 名与 DOM 结构**，`?selftest=1` 依赖它们；`prefers-reduced-motion` 下需关掉漂移与位移。
@@ -121,6 +123,8 @@ git push origin $NEW:refs/heads/backup-selfhost   # 35124e9..26ebb26，快进
 - **版本公告**：改版本要同时改 `app/VERSION`、`app/notice.json`（`version` 必须一致）、模板里的 `var VER = "x.y.z"`，并补 `CHANGELOG.md`。
 
 - **后端可靠性与性能约定（v3.8.3）**：`SupabaseStore._select()` 对全量读自动翻页（`PAGE_ROWS=1000`，`limit`+`offset`），因为 PostgREST 单次最多 1000 行、多了会静默截断；显式传 `limit` 的单条查询仍走单次请求。`_select_fresh()` 的复制延迟重试只保留 1 次 0.25 秒（原先 5 次共 2.5 秒，账号不存在时会白等并放大枚举耗时特征）。`GET /api/admin/users` 必须**先切页再补会话数**，用 `list_sessions_all(kind, now_ts)` 一次批量取（云端优先 RPC `count_sessions_by_user`，未建时退化为一次普通查询），禁止再对全量用户逐条 `count_sessions()`（N+1）。`ThreadingHTTPServer` 是多线程的，`_LOGIN_FAILS` 用 `_LOGIN_MUTEX`、`_DISABLED_CACHE` / `_STATS_CACHE` 用 `_CACHE_MUTEX`，`disabled_usernames()` 返回副本；`STORE_REF` 已删除，`prepare_items(items, store)` 显式传存储。`admin_must_change()` 用 `store.has_audit(action, actor/target)` 精确查询，不再只看最近 N 条审计。云端 `create_users_bulk()` 按 200 条一批插入，块失败才退化为逐条。导入无有效行返回 **HTTP 400**（正文带 `skipped`/`invalid`），后台 `adminReq` 把失败正文挂到 `err.data` 供 `importUsers()` 展示明细。
+
+- **安全与健壮性约定（v3.9.6）**：AI 中转（`server.py` 的 `ai_own_target()` / `AI_OPENER`）**必须**同时满足三条 —— IP 校验包含 `ip.is_unspecified`（`0.0.0.0` / `::` 在 Linux 上就是本机）、用 `_NoRedirect` 禁掉 3xx（否则「公网地址 302 → 127.0.0.1 / 169.254.169.254」可绕过前置校验）、上游错误体写日志前过 `_scrub()` 抹掉 Bearer/`sk-` 片段；不要换回裸 `urlopen`。公共额度**连上上游之后才扣**（`ai_usage_consume` 在 `AI_OPENER.open` 成功之后调用），先扣后连会让连接超时那条路径白扣次数。`POST /api/user/doubt` 的去重限流在服务端：`ai_doubt_accept()` 按 `(当天, 账号, 题库, 题号)` 去重（重复上报返回 `{"ok":true,"duplicate":true}` 且不写库），每人每日上限 `ZYWKX_DOUBT_DAILY`（默认 60，超出 429），`verdict` 只接受 `_DOUBT_VERDICTS` 里的枚举（前端那条 `localStorage` 去重只是体验，不是防线）；`tests/test_server_api.py` 的 `test_11_doubt_aggregation` 已按这套语义断言（两个账号各一条 → `total=2 / rows=3 / count=2`）。写接口带 `Origin` 同源校验（`bad_origin()`，`Origin` 缺失或 `null` 放行），`client_ip()` 在对端是内网/本机时读 `X-Forwarded-For` / `X-Real-IP`，否则反代后所有人共享一个限速桶互锁。`deploy/install.sh` 不再有默认管理员密码（不传 `ADMIN_PASS` 由 `server.py` 随机生成并只打印一次，传弱值直接退出）。前端侧：`tagDrill()` 必须先把 `TAG_PANEL` 存进局部变量再 `closeTagPanel()`（它会置空），冲刺/模考定时器统一由 `stopTransientTimers()`（`app/src/10-cloud.js`）随登出与 401 清理，`ensureCramTimer()` 只在 `st.tab === "practice"` 起。
 
 - **仓库整洁度约定（v3.8.4）**：`site/` `docs/` `offline/` `.todo/` `skills/` `src/` 一律 `.gitignore` + `git rm --cached`，源码之外不提交任何产物或平台生成目录；构建产物由本地 `python app/build.py` 与 `.github/workflows/pages.yml` 现生成。`build.py` 写完 `banks/*.json` 后必须清理不在当前 `BANKS` 里的旧文件，`sw.js` 的 `$ADMIN` 占位由构建按目录替换（`site/` 带后台资源，`docs/` 为空数组），不要在 `sw.js` 里硬写 `admin.html`。后端改动必须让 `tests/test_server_api.py` 通过（`mise run test`），它用临时 SQLite + 随机端口起真实 `server.py`，覆盖登录锁定 / 越权 / 409 乐观锁 / 批量导入 / 停用踢下线 / 改密撤销会话。GitHub Pages 首次启用需手工把仓库 Pages Source 设为「GitHub Actions」。
 

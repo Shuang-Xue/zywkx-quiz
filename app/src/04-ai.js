@@ -137,7 +137,11 @@ function redeemCode(input, now){
 function openQuotaModal(){
   var m = document.getElementById("mQuota");
   if(!m) return;
-  var q = aiQuotaInfo();
+  // 走服务端公共通道时额度记在服务端，本地 aiQuotaInfo 的 n 不再递增，
+  // 直接用它会显示「已用 0 / 10」。有服务端额度就以它为准。
+  var srv = AI_SERVER_QUOTA;
+  var q = srv ? { used: Number(srv.used) || 0, limit: Number(srv.dailyLimit) || 0 } : aiQuotaInfo();
+  try{ console.log("[ai] 额度弹窗 used=" + q.used + " limit=" + q.limit + " source=" + (srv ? "server" : "local")); }catch(e){}
   var d = document.getElementById("quotaDesc");
   if(d) d.textContent = "今天的 AI 解析体验额度已用完（" + q.used + " / " + q.limit + " 题），明天会重置。"
     + "想继续不限次数使用，可在「我的」填写自己的 API Key（只存本机，不随账号同步）。";
@@ -479,7 +483,8 @@ function aiCheckVerdict(text){
 function reportAiDoubt(q, text){
   if(!q) return;
   var key = "zywkx_doubt_" + st.activeBank + "_" + q.id;
-  var today = new Date().toISOString().slice(0, 10);
+  // 必须用本地日期：UTC 日界在北京时间 00:00–08:00 会差一天，去重就会失效或早一天放开
+  var today = (typeof todayKey === "function") ? todayKey() : new Date().toISOString().slice(0, 10);
   try{ if(localStorage.getItem(key) === today) return; localStorage.setItem(key, today); }catch(e){}
   var lines = String(text || "").split("\n").map(function(s){ return s.trim(); })
     .filter(function(s){ return s && !/^结论[:：]/.test(s); });

@@ -123,6 +123,12 @@ function renderStats(){
 }
 function questionHTML(){
   var q = byId.get(st.cur);
+  if(!q){
+    // 题号失效（切库/存档串号）时给个可读提示，不能直接 q.stem 抛 TypeError 白屏
+    try{ console.warn("[render] 题号不在当前题库 cur=" + st.cur + " bank=" + st.activeBank); }catch(e){}
+    return '<div class="card"><div class="sec">题目读取失败</div>'
+         + '<div class="shade">当前题号不在这个题库里，点下方「题库」重新进入即可。</div></div>';
+  }
   var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
   var meta = "";
   if(st.review){

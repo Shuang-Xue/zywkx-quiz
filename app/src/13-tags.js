@@ -136,12 +136,15 @@ async function tagJump(bankId, id){
 }
 /* 该考点在当前库的专项卷（不足 10 题就全练） */
 function tagDrill(bankId){
+  var name = TAG_PANEL;                 // 必须先存：closeTagPanel() 会把 TAG_PANEL 置空
+  if(!name){ try{ console.warn("[tag] 面板已关闭，忽略考点练题"); }catch(e){} return; }
   if(bankId && bankId !== st.activeBank){
+    try{ console.log("[tag] 跨库练考点 " + name + " bank=" + bankId + "（当前 " + st.activeBank + "）"); }catch(e){}
     closeTagPanel();
-    switchBank(bankId).then(function(){ startTopicTag(TAG_PANEL); });
+    switchBank(bankId).then(function(){ startTopicTag(name); });
     return;
   }
-  var name = TAG_PANEL;
+  try{ console.log("[tag] 同库练考点 " + name + " bank=" + st.activeBank); }catch(e){}
   closeTagPanel();
   startTopicTag(name);
 }
