@@ -128,7 +128,47 @@ function ensureBankData(id){
     .catch(function(){ _bankLoad[id] = null; return false; });
   return _bankLoad[id];
 }
-const LETTERS = ["A","B","C","D","E"];
+const LETTERS = ["A","B","C","D","E","F"];
+
+/* ---------- 多选题口径（v3.9.x 起 waike_xt_m 等题库带 ans 数组） ----------
+   单选题：q.answer 是 0 基下标；多选题：q.ans 是升序去重下标数组，q.multi=1，
+   q.answer 仍等于 q.ans[0]（只为兼容只认单值的旧逻辑）。判分一律走 ansEq，
+   展示一律走 ansLetters，不要在别处再写 `picked === q.answer`。 */
+function qAns(q){
+  if(q && Array.isArray(q.ans) && q.ans.length){
+    return q.ans.slice().sort(function(a, b){ return a - b; });
+  }
+  return (q && typeof q.answer === "number") ? [q.answer] : [];
+}
+function qMulti(q){
+  return !!q && Array.isArray(q.ans) && q.ans.length > 1;
+}
+/* 作答值统一成升序下标数组：单选存数字，多选存数组，旧存档也都能读 */
+function pickedArr(picked){
+  if(Array.isArray(picked)) return picked.slice().sort(function(a, b){ return a - b; });
+  return (typeof picked === "number") ? [picked] : [];
+}
+function ansEq(q, picked){
+  var want = qAns(q), got = pickedArr(picked);
+  if(!want.length || want.length !== got.length) return false;
+  for(var i = 0; i < want.length; i++){ if(want[i] !== got[i]) return false; }
+  return true;
+}
+function pickedHas(picked, i){
+  return Array.isArray(picked) ? picked.indexOf(i) >= 0 : picked === i;
+}
+/* 把下标集合渲染成 "A、C、D"，空集合返回 "—" */
+function ansLetters(picked){
+  var arr = pickedArr(picked);
+  if(!arr.length) return "—";
+  return arr.map(function(i){ return LETTERS[i] || String(i + 1); }).join("、");
+}
+/* 带选项文本的作答描述："A．甲　C．丙"；未作答返回 "—" */
+function pickedText(q, picked){
+  var arr = pickedArr(picked);
+  if(!arr.length) return "—";
+  return arr.map(function(i){ return LETTERS[i] + "．" + esc(q.options[i]); }).join("　");
+}
 const KEY = "zywkx_quiz_v1";
 const DEMO = !!window.__DEMO__;
 const OFFLINE = !!window.__OFFLINE__;   // 离线单文件版：无登录/云同步/外部请求

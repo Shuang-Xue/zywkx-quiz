@@ -153,7 +153,7 @@ function normalizeBank(raw){
       if(!m || typeof m !== "object") return;
       var ts = Number(m.ts) || 0;
       mistakes[k] = {
-        picked: (typeof m.picked === "number") ? m.picked : null,
+        picked: (typeof m.picked === "number" || Array.isArray(m.picked)) ? m.picked : null,
         passed: !!m.passed,
         ts: ts,
         stage: Math.max(0, Number(m.stage) || 0),
@@ -204,7 +204,7 @@ function normalizeBank(raw){
                                  : shuffle(QS.filter(function(q){ return !q.fimg; }).map(function(q){ return q.id; })),
     used: used,
     cur: (s.cur != null && idOK(s.cur)) ? s.cur : null,
-    picked: (typeof s.picked === "number") ? s.picked : null,
+    picked: (typeof s.picked === "number" || Array.isArray(s.picked)) ? s.picked : null,
     revealed: !!s.revealed,
     passed: !!s.passed,
     stats: st2,

@@ -109,6 +109,25 @@ def validate_bank(qs, bank_id):
             errs.append("%s answer 不是整数: %r" % (tag, ans))
         elif isinstance(opts, list) and not (0 <= ans < len(opts)):
             errs.append("%s answer 越界: %r (选项 %d)" % (tag, ans, len(opts)))
+        # 多选题：ans 是正确选项下标数组（0 基，升序去重），answer 必须等于 ans[0]，
+        # multi 必须为 1；单选题不得带 ans（避免两套答案口径打架）
+        arr = q.get("ans")
+        if arr is not None:
+            if not isinstance(arr, list) or not (2 <= len(arr) <= 6):
+                errs.append("%s ans 不是 2–6 项数组: %r" % (tag, arr))
+            elif any(isinstance(x, bool) or not isinstance(x, int) for x in arr):
+                errs.append("%s ans 里含非整数: %r" % (tag, arr))
+            elif arr != sorted(set(arr)):
+                errs.append("%s ans 需升序去重: %r" % (tag, arr))
+            else:
+                if q.get("multi") != 1:
+                    errs.append("%s 带 ans 但 multi != 1" % tag)
+                if isinstance(opts, list) and any(not (0 <= x < len(opts)) for x in arr):
+                    errs.append("%s ans 越界: %r (选项 %d)" % (tag, arr, len(opts)))
+                if isinstance(ans, int) and not isinstance(ans, bool) and ans != arr[0]:
+                    errs.append("%s answer(%r) 必须等于 ans[0](%r)" % (tag, ans, arr[0]))
+        elif q.get("multi") == 1:
+            errs.append("%s multi=1 但缺少 ans 数组" % tag)
     return errs
 
 
@@ -171,6 +190,19 @@ NEIKE_XT_A2_UNITS = [
     ("中毒", "毒", ["中毒A2"]),
 ]
 
+# 中医外科学（学习通）：按原卷 8 章分库；多选版只有 6 章有题（皮肤病 / 病案题没有多选）
+WAIKE_XT_UNITS = [
+    ("总论", "总", ["总论"]),
+    ("疮疡疾病", "疮", ["疮疡疾病"]),
+    ("皮肤病", "皮", ["皮肤病"]),
+    ("肛肠疾病", "肛", ["肛肠疾病"]),
+    ("瘿瘤岩", "瘿", ["瘿瘤岩"]),
+    ("其他疾病、周围血管病", "他", ["其他疾病、周围血管病"]),
+    ("乳房疾病", "乳", ["乳房疾病"]),
+    ("病案题", "案", ["病案题"]),
+]
+WAIKE_XT_M_UNITS = [u for u in WAIKE_XT_UNITS if u[0] not in ("皮肤病", "病案题")]
+
 BANKS = [
     {
         "id": "waike",
@@ -207,6 +239,32 @@ BANKS = [
         "xdir": os.path.join("banks", "neike_xt_a2", "explain"),
         "topics": NEIKE_XT_TOPICS,
         "units": NEIKE_XT_A2_UNITS,
+        "optional": True,
+    },
+    {
+        "id": "waike_xt",
+        "name": "中医外科学（学习通）",
+        "short": "外科·学习通",
+        "seal": "通",
+        "desc": "学习通章节自测 · 8 章 · 单选",
+        "aiEx": True,
+        "qfile": os.path.join("banks", "waike_xt", "questions.json"),
+        "xdir": os.path.join("banks", "waike_xt", "explain"),
+        "topics": WAKE_TOPICS,
+        "units": WAIKE_XT_UNITS,
+        "optional": True,
+    },
+    {
+        "id": "waike_xt_m",
+        "name": "中医外科学（学习通）多选",
+        "short": "外科·学习通多选",
+        "seal": "选",
+        "desc": "学习通章节自测 · 6 章 · 多选",
+        "aiEx": True,
+        "qfile": os.path.join("banks", "waike_xt_m", "questions.json"),
+        "xdir": os.path.join("banks", "waike_xt_m", "explain"),
+        "topics": WAKE_TOPICS,
+        "units": WAIKE_XT_M_UNITS,
         "optional": True,
     },
 ]

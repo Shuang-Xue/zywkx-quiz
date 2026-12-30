@@ -150,13 +150,18 @@ function tickExam(){
     submitExam(true);
   }
 }
+function _examAnsText(q, picked){
+  var arr = pickedArr(picked);
+  if(!arr.length) return "未作答";
+  return arr.map(function(i){ return LETTERS[i] + '．' + esc(q.options[i]); }).join('　');
+}
 function gradeExam(){
   var correct = 0, wrong = [], unanswered = 0;
   (ex.ids || []).forEach(function(id){
     var q = byId.get(id), a = ex.answers[id];
     if(!q){ console.warn("[exam] 题号不在当前题库 id=" + id + "，已跳过计分"); return; }
     if(a == null){ unanswered++; return; }
-    if(a === q.answer) correct++; else wrong.push(id);
+    if(ansEq(q, a)) correct++; else wrong.push(id);
   });
   return { correct: correct, wrong: wrong, unanswered: unanswered, total: (ex.ids || []).length };
 }
@@ -169,7 +174,7 @@ function submitExam(auto){
     var q = byId.get(id), a = ex.answers[id];
     if(!q) return;                     // 题号失效时不能记错题，否则会污染错题本
     if(a == null){ bumpTotal("passed", 1); markWrong(id, null, true); }
-    else if(a === q.answer){ bumpTotal("answered", 1); bumpTotal("correct", 1); bumpQ(id, true); markRight(id); }
+    else if(ansEq(q, a)){ bumpTotal("answered", 1); bumpTotal("correct", 1); bumpQ(id, true); markRight(id); }
     else { bumpTotal("answered", 1); bumpQ(id, false); markWrong(id, a, false); }
   });
   ex.submitted = true;
@@ -225,7 +230,7 @@ function examRunHTML(){
   var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
   var opts = "";
   for(var i = 0; i < q.options.length; i++){
-    opts += '<div class="exam-opt' + (picked === i ? " sel" : "") + '" data-exopt="' + i + '" role="button" tabindex="0">'
+    opts += '<div class="exam-opt' + (pickedHas(picked, i) ? " sel" : "") + '" data-exopt="' + i + '" role="button" tabindex="0">'
           +   '<span class="l">' + LETTERS[i] + '</span><span>' + esc(q.options[i]) + '</span></div>';
   }
   var sheet = ex.ids.map(function(id, i){
@@ -239,6 +244,7 @@ function examRunHTML(){
     + '<div class="exam-top"><div class="exam-title">模拟考试</div><div class="exam-timer" id="exTimer">' + exFmt(ex.end - Date.now()) + '</div></div>'
     + '<div class="qmeta"><span class="pill">第 ' + (ex.idx + 1) + ' / ' + ex.ids.length + ' 题</span>'
     + '<span class="pill">已答 ' + answered + '</span>'
+    + '<span class="pill' + (qMulti(q) ? ' hot' : '') + '">' + (qMulti(q) ? '多选题 · 可多选' : '单选题') + '</span>'
     + '<button class="linkbtn" id="exQuit" type="button">退出考试</button></div>'
     + offTag(q)
     + '<div class="stem">' + esc(stem) + '</div>'
@@ -289,8 +295,8 @@ function examResultHTML(){
       if(!q) return "";                 // 题号失效：不渲染残缺条目
       return '<details class="witem"><summary><span class="qs">题库 ' + q.no + ' · '
         + esc(q.stem.replace(/^\s*【[^】]*】\s*/, "").slice(0, 40)) + '…</span><span class="arw">›</span></summary>'
-        + '<div class="wbody"><div class="row">你的答案：<b style="color:var(--danger)">' + LETTERS[a] + '．' + esc(q.options[a]) + '</b></div>'
-        + '<div class="row">正确答案：<b style="color:var(--green)">' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</b></div>'
+        + '<div class="wbody"><div class="row">你的答案：<b style="color:var(--danger)">' + _examAnsText(q, a) + '</b></div>'
+        + '<div class="row">正确答案：<b style="color:var(--green)">' + _examAnsText(q, qAns(q)) + '</b></div>'
         + (q.ex ? '<div class="ex" style="margin-top:10px"><div class="exh">解 析</div><div class="ext">' + q.ex + '</div></div>' : "")
         + '<div class="actions"><button class="btn ghost sm" data-exdrill="' + id + '">只练这题</button></div></div></details>';
     }).join("");
@@ -351,7 +357,16 @@ function bindExam(){
     el.addEventListener("click", function(){
       if(!ex || ex.submitted) return;
       var q = byId.get(ex.ids[ex.idx]);
-      ex.answers[q.id] = Number(el.dataset.exopt);
+      var i = Number(el.dataset.exopt);
+      if(qMulti(q)){
+        // 多选：点击切换勾选，全部取消视为未答
+        var arr = pickedArr(ex.answers[q.id]), at = arr.indexOf(i);
+        if(at >= 0) arr.splice(at, 1); else arr.push(i);
+        arr.sort(function(a, b){ return a - b; });
+        if(arr.length) ex.answers[q.id] = arr; else delete ex.answers[q.id];
+      }else{
+        ex.answers[q.id] = i;
+      }
       saveEx(); render();
     });
   });
@@ -670,6 +685,27 @@ function runSelfTest(){
     ok(st.memoId === _miN, "背题模式可翻回上一题");
     ok(st.used.length === _muN && st.stats.answered === _maN && st.cur === _mcN
        && Object.keys(st.mistakes).length === _mmN, "背题模式不改练习进度与统计");
+    // 21.5) 多选题：点选只切换勾选、必须选全才判对、漏选算错
+    clearHist();
+    st = freshState();
+    var _mq = { id: 991001, no: 1, stem: "多选自检", options: ["甲", "乙", "丙", "丁"], answer: 0, ans: [0, 2], multi: 1, ex: "" };
+    var _ms = { id: 991002, no: 2, stem: "单选自检", options: ["甲", "乙"], answer: 1, ex: "" };
+    QS = [_mq, _ms]; TOTAL = 2;
+    byId = new Map(QS.map(function(q){ return [q.id, q]; }));
+    st.tab = "practice"; st.queue = []; st.cur = _mq.id; st.picked = null; st.revealed = false;
+    ok(qMulti(_mq) && !qMulti(_ms), "多选题识别：带 ans 数组才算多选");
+    pick(0); pick(2);
+    ok(Array.isArray(st.picked) && st.picked.length === 2 && !st.revealed, "多选点选只切换勾选，不提前判分");
+    submit();
+    ok(st.revealed && !st.mistakes[_mq.id], "多选选全（A、C）判对");
+    st.revealed = false; st.picked = [0];
+    ok(!ansEq(_mq, st.picked), "多选漏选算错");
+    ok(ansEq(_ms, 1) && !ansEq(_ms, [1, 0]), "单选判分口径不变");
+    // 恢复自检用的假题库上下文，后面的分组仍然基于 _fake 三题
+    st = freshState();
+    QS = _fake; TOTAL = _fake.length;
+    byId = new Map(_fake.map(function(q){ return [q.id, q]; }));
+    st.tab = "practice";
     // 22) 已背过标记 + 只看未背过筛选
     st.settings = normalizeSettings({ memo: true, memoOnlyNew: true });
     st.memoDone = {};

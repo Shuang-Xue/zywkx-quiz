@@ -4,6 +4,41 @@
 
 ---
 
+## v4.0.0 — 2026-12-30
+
+v3.9.9 之后静默开发累积的改动合并发布，主线是**两个新题库 + 多选题**：
+
+- 新增「中医外科学（学习通）」2233 题单选 / 8 章分库、「中医外科学（学习通）多选」179 题 / 6 章分库，全库解析 100%
+- 多选题支持打通判分、渲染、回看、模考、错题本、收藏、导出、AI 提示词与云同步（`ans` + `multi` 新数据模型）
+- 题库 OCR 错字勘误表化（`app/import_waike_xt.py` 的 `ERRATA_WORDS` / `ERRATA_SENTENCES`），重跑导入不会再带回错字
+- 公共 AI 解析改为模型池随机挑选，失败自动换下一个模型，并在解析下方注明所用模型
+
+### 题库 · 中医外科学（学习通）单选 / 多选
+- **新增两个题库**（第 4、5 个）：`waike_xt`「中医外科学（学习通）」**2233 题单选 / 8 章**、`waike_xt_m`「中医外科学（学习通）多选」**179 题多选 / 6 章**（多选只分布在有题的章：总论 81 / 疮疡疾病 25 / 肛肠疾病 19 / 瘿瘤岩 10 / 其他疾病、周围血管病 30 / 乳房疾病 14）。分库（`units`）按章节切，跟内科学（学习通）同一套机制；全库解析覆盖 100%，考点标签随构建生成（`waike_xt` 760 题 / 1635 标签，`waike_xt_m` 40 题 / 67 标签）。
+- **数据模型**：多选题在题目里存 `ans`（升序去重的 0 基正确项数组，2–6 个）+ `multi: 1`，`answer` 仍等于 `ans[0]` 兼容旧逻辑；`app/build.py` 的 `validate_bank()` 会校验 `ans` 范围/去重/升序、`answer === ans[0]`，以及「`multi == 1` 却没 `ans`」直接报错。
+- **前端多选支持**（原生 JS，零依赖不变）：`app/src/01-core.js` 新增 `qAns` / `qMulti` / `pickedArr` / `ansEq` / `pickedHas` / `ansLetters` / `pickedText`，`LETTERS` 扩到 A–F，判分与展示全部走这套助手，不再出现 `picked === q.answer` 的单选写法。`st.picked` 多选题为数组、单选仍为数字；点选只切换勾选、不自动判分（极速模式与手柄 A 键对多选都不提前提交），必须点「提交」；提交按「集合完全相等」判对，漏选/多选都算错。
+- **改动面**：`02-state`（`pick` / `submit` / `applySnap`）、`07-render`（多选标、胶囊跟最后一次勾选走的 `st.pickedPad`、未选中的正确项标 `.missed`、反馈「你的选择 / 正确答案」并列）、`12-exam`（模考判分与答题卡切换、结果页）、`03-search` / `08-marks`（错题导出与收藏夹）、`14-cram`、`05-client`（手柄）、`04-ai`（提示词区分单选/多选，`aiAnsText()` 列出全部正确项）、`10-cloud`（云端状态与错题的 `picked` 允许数组，否则同步会把多选答案吞成 `null`）。
+- **配套**：`server.py` 的 `_DOUBT_BANKS` 补上 `waike_xt` / `waike_xt_m`（否则新库报错会被 400 拒收）；`EXAM_DATE_DEFAULT` 给两个新库补 `2027-01-04`（与外科同一天）；自检新增「多选题识别 / 点选不提前判分 / 选全判对 / 漏选算错 / 单选口径不变」5 条断言。
+- **全量核对与勘误**：2412 题与原始 JSON 逐字段比对（题干 / 选项 / 答案 / 解析）0 处不符；其中修掉两处源数据文案瑕疵 —— 多选库 #19「外科病症按总纲可划分为」答案 ABCE 无误，但解析原写「分疡、疮疡、**疮**、溃疡」与答案自相矛盾，改为「疡、疮疡、**肿疡**、溃疡」并补一句「疮指皮肉破损，不在总纲之列」；#77 选项「明**矶**」更正为「明**矾**」。只改文案，题号、答案、判分逻辑均不动。
+- **勘误表化**：以上修正已固化进 `app/import_waike_xt.py` —— `ERRATA_WORDS`（逐字错字）与 `ERRATA_SENTENCES`（整句，如 #19 总纲解析），`fix_text()` 统一套到题干、选项与解析；实测重跑 `python3 app/import_waike_xt.py tmp/newbank.json` 后 `banks/` 四个文件 sha256 与修正版完全一致（幂等），以后重新导入也不会再把错字带回来。
+- **OCR 错字批量修正**：抽查多选库时又发现源数据里的识别错字，已按「只改文字、不动题号/答案/判分」原则修正并重建 —— `waike_xt`：明矶→明矾（#1377）、川芍→川芎（#618）、牛旁→牛蒡（#1632/#1633）、海螺峭→海螵蛸、瓜萎→瓜蒌（共 11 处）；`waike_xt_m`：疫厅→疫疔（#49）、黄苓→黄芩 / 黄莲→黄连 / 枝子→栀子（#26）。修正只发生在题干与选项文本，`ans` / `answer` 未变。
+
+### 排查
+- **「AI 增强解析」按钮凭空消失**（学生反馈，属配置问题不是渲染 bug）：线上 `GET /api/ai/status` 实测返回 `{"enabled":false,"dailyLimit":10,"used":0,"left":0}`，即生产容器里缺 `ZYWKX_AI_ENDPOINT` / `KEY` / `MODEL`（或部署目录的 `secrets/ai.env` 没跟着打包）。`aiReady()` 因此为假，答题页整块 `aiwrap` 不渲染。
+  - `/api/ai/status` 在 `enabled:false` 时多带 `missing` 字段（只给字段名，不回值），并打一条 `[ai] status enabled=false missing=…`；`server.py` 启动时另打一行公共通道状态（已开启打端点/模型/每日次数，未开启打缺哪几项），以后不用靠猜。
+  - 前端在公共通道未开通且用户没填自备 API 时，解析区显示一行灰字「AI 增强解析暂未开通」，不再让按钮无声消失（离线版 / 演示版不显示这条提示）。
+  - 真正的修复是补配置：把三项写进 `secrets/ai.env`（`/secrets/` 已 gitignore、`.dockerignore` 用 `!secrets/**` 保留进构建包）或平台环境变量后重新发布。
+  - **已补上并本地验证通过**：`secrets/ai.env` 写入 `ZYWKX_AI_ENDPOINT=https://api.qnaigc.com/v1`、`ZYWKX_AI_MODEL=moonshotai/kimi-k3.2-flash`、`ZYWKX_AI_KEY`、`ZYWKX_AI_TEMPERATURE=1`（该模型只接受 `temperature=1`）、`ZYWKX_AI_DAILY_LIMIT=10`。验证链：启动日志打出「AI 公共通道：已开启（上游 …，模型 …，每日 10 次）」→ 登录后 `GET /api/ai/status` 返回 `enabled:true,left:10` → `POST /api/ai/proxy` 正常转发 SSE 且额度扣到 `used:1,left:9`。注意 `kimi-k3.2-flash` 会先吐大量 `reasoning_content` 再吐正文，前端只累加 `delta.content`，属预期。
+
+### 公共 AI 解析：模型池随机挑选 + 注明模型
+- **公共通道不再固定一个模型**：`server.py` 新增 `AI_MODELS_DEFAULT`（9 个 OpenAI 兼容模型，含 `moonshotai/kimi-k3.2-flash` 及 `deepseek-v4.1-flash-1214`、`doubao-seed-2-1-lite`、`hy4.1-flash`、`mimo-v2.6-flash`、`glm-5.3-flash`、`qwen3.8-flash-next`、`minimax-m3.1-flash`、`minimax-m4`；`z-ai/glm-4.5-air-free` 已被上游下线，实测返回 502，已从池中移除），每次解析由 `ai_model_attempts()` 随机打乱后取一个；`ZYWKX_AI_MODELS`（逗号分隔）可覆盖整个池，只配单个 `ZYWKX_AI_MODEL` 时池里就一个模型。
+- **失败自动换模型**：命中 `AI_RETRY_CODES`（400/404/422/429/500/502/503/504）就换下一个再试，第二轮去掉 `temperature`（该模型不接受固定温度是最常见的 400），最多「2 轮 × 池内模型数」次；自备 API 通道不重试、不换模型。
+- **解析结果注明模型**：服务端在 SSE 响应头回传 `X-AI-Model`，前端 `readSSEStream` 读出后渲染在解析下方「解析模型：…」（答题页 `#aiModel`、题目自查结果内 `.aimodel`），并按题号存本机 `zywkx_ai_model`，刷新或读缓存时仍能看到。离线单文件版浏览器直连没有响应头，故不显示。
+- **「我的」页说明**：「公共体验通道」段落补充「会在多个模型之间随机挑选，每份解析下方注明模型，个别模型出错自动换下一个」。
+- 启动日志改为打印模型池全貌：`AI 公共通道：已开启（上游 …，模型池 10 个：…，每日 10 次；每次解析随机选一个）`。
+
+---
+
 ## v3.9.9 — 2026-12-29
 
 ### 修复

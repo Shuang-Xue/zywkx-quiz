@@ -16,6 +16,7 @@ import hmac
 import ipaddress
 import json
 import os
+import random
 import re
 import secrets
 import socket
@@ -228,6 +229,23 @@ def invalidate_stats_cache():
 
 AI_SECRET_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "secrets", "ai.env")
 
+# 公共通道的模型池：每次解析随机挑一个，并在解析结果里注明本次用的是哪个模型。
+# 用 ZYWKX_AI_MODELS（逗号分隔）覆盖；只配了单个 ZYWKX_AI_MODEL 时池里就一个模型。
+AI_MODELS_DEFAULT = (
+    "moonshotai/kimi-k3.2-flash",
+    "deepseek/deepseek-v4.1-flash-1214",
+    "bytedance/doubao-seed-2-1-lite",
+    "tencent/hy4.1-flash",
+    "xiaomi/mimo-v2.6-flash",
+    "z-ai/glm-5.3-flash",
+    "qwen/qwen3.8-flash-next",
+    "minimax/minimax-m3.1-flash",
+    "minimax/minimax-m4",
+)
+# 随机到某个模型但它临时不可用（限流 / 模型下线 / 参数不被接受）时，换下一个再试，
+# 免得学生点一下就看到失败。鉴权失败（401/403）不重试：换模型也救不回来。
+AI_RETRY_CODES = (400, 404, 422, 429, 500, 502, 503, 504)
+
 
 def _ai_file_settings():
     """读取部署目录里的 secrets/ai.env（KEY=VALUE，不进版本库）。
@@ -257,7 +275,18 @@ def ai_proxy_config():
 
     endpoint = conf("ZYWKX_AI_ENDPOINT").strip().rstrip("/")
     key = conf("ZYWKX_AI_KEY").strip()
-    model = conf("ZYWKX_AI_MODEL").strip()
+    # 模型池：ZYWKX_AI_MODELS（逗号分隔）> 单个 ZYWKX_AI_MODEL > 内置池。
+    # 池里第一个仍是「代表模型」（启动日志、status 用），每次解析随机挑一个。
+    raw_models = conf("ZYWKX_AI_MODELS").strip()
+    single = conf("ZYWKX_AI_MODEL").strip()
+    if raw_models:
+        models = [m.strip() for m in raw_models.split(",") if m.strip()]
+    elif single:
+        models = [single]
+    else:
+        models = list(AI_MODELS_DEFAULT)
+    models = list(dict.fromkeys(models))      # 去重但保序
+    model = models[0] if models else ""
     try:
         daily_limit = max(1, min(1000, int(conf("ZYWKX_AI_DAILY_LIMIT") or "10")))
     except Exception:
@@ -269,8 +298,35 @@ def ai_proxy_config():
             temperature = max(0.0, min(2.0, float(raw_temp)))
         except Exception:
             temperature = None
-    return {"endpoint": endpoint, "key": key, "model": model, "daily_limit": daily_limit,
-            "temperature": temperature, "enabled": bool(endpoint and key and model)}
+    return {"endpoint": endpoint, "key": key, "model": model, "models": models,
+            "daily_limit": daily_limit, "temperature": temperature,
+            "enabled": bool(endpoint and key and models)}
+
+
+def ai_model_attempts(target, own):
+    """返回本次要依次尝试的 [(模型, 温度), …]。
+
+    公共通道：池里随机打乱（顺序随机，等于每次随机挑一个），失败换下一个；
+    自备 API：只用用户指定的那一个模型，不替用户做主。
+    第二轮去掉 temperature 再试一次——「温度不被该模型接受」是最常见的 400。
+    """
+    if own:
+        queue = [target["model"]]
+    else:
+        queue = [m for m in (target.get("models") or [target["model"]]) if m]
+        random.shuffle(queue)
+        if not queue:
+            queue = [target["model"]]
+    temps = [target["temperature"]]
+    if target["temperature"] is not None:
+        temps.append(None)
+    # 按模型交错重试：同一个模型先带温度试一次，400 了立刻去掉温度再试，
+    # 而不是「所有模型都带温度失败一轮」才轮到无温度那轮。
+    attempts = []
+    for m in queue:
+        for t in temps:
+            attempts.append((m, t))
+    return attempts
 
 
 def ai_own_target(endpoint, key, model, temperature=None):
@@ -376,7 +432,7 @@ _DOUBT_COUNT = {}                # {(day, username): n}
 _DOUBT_VERDICTS = {"bad": 1}
 # 题库白名单：分库 id 形如「父库@分库名」，所以按 @ 前的前缀校验。
 # 新增题库时（app/build.py 的 BANKS）要把 id 加进来，否则后台会拒收该库的质疑。
-_DOUBT_BANKS = ("waike", "neike_xt", "neike_xt_a2")
+_DOUBT_BANKS = ("waike", "neike_xt", "neike_xt_a2", "waike_xt", "waike_xt_m")
 
 
 def ai_doubt_bank_ok(bank):
@@ -1488,7 +1544,12 @@ class AppHandler(SimpleHTTPRequestHandler):
         if method == "GET" and path == "/api/ai/status":
             cfg = ai_proxy_config()
             if not cfg["enabled"]:
-                return {"ok": True, "enabled": False, "dailyLimit": cfg["daily_limit"], "used": 0, "left": 0}
+                # enabled=false 时前端会把「AI 增强解析」整块隐藏，看起来像按钮凭空消失。
+                # 带上 missing 便于用一条 curl 判断到底缺哪项配置（只回字段名，不回值）。
+                missing = [k for k in ("ENDPOINT", "KEY", "MODEL") if not cfg[k.lower()]]
+                print("[ai] status enabled=false missing=%s" % ",".join(missing) or "-")
+                return {"ok": True, "enabled": False, "dailyLimit": cfg["daily_limit"],
+                        "used": 0, "left": 0, "missing": missing}
             user = self.require_user()
             info = ai_usage_info(user["username"], cfg["daily_limit"])
             return {"ok": True, "enabled": True, "dailyLimit": info["dailyLimit"],
@@ -1514,7 +1575,8 @@ class AppHandler(SimpleHTTPRequestHandler):
                 if not cfg["enabled"]:
                     raise ApiError(503, "公共 AI 通道未配置，请在「我的」填写自己的 API")
                 target = {"endpoint": cfg["endpoint"], "key": cfg["key"],
-                          "model": cfg["model"], "temperature": cfg["temperature"]}
+                          "model": cfg["model"], "models": cfg["models"],
+                          "temperature": cfg["temperature"]}
                 # 额度预检：必须在发上游请求之前。扣额度放在「连上上游之后」是为了
                 # 避免连接超时白扣次数，但那样超额账号仍能先把请求打到付费上游、
                 # 等连上才被 429，钱照花。这里先挡一道，真正消耗额度的仍是后面那次原子扣减。
@@ -1523,35 +1585,69 @@ class AppHandler(SimpleHTTPRequestHandler):
                     print("[ai.relay] 公共额度已用完 user=%s used=%s/%s，未发起上游请求"
                           % (user["username"], info["used"], info["dailyLimit"]))
                     raise ApiError(429, "今日 AI 解析体验额度已用完")
-            payload = {
-                "model": target["model"],
-                "stream": True,
-                "messages": [
-                    {"role": "system", "content": "你是临床医学考试辅导老师，回答准确、简洁、只说中文。"},
-                    {"role": "user", "content": prompt},
-                ],
-            }
-            # 温度可选：有些模型只接受固定值（如 kimi-k3.2-flash 只允许 1），
-            # 所以不写死默认值，配了才发，没配就用上游默认。
-            if target["temperature"] is not None:
-                payload["temperature"] = target["temperature"]
-            payload = json.dumps(payload, ensure_ascii=False,
-                                 separators=(",", ":")).encode("utf-8")
-            # 诊断日志：只留「哪条通道 + 上游主机」，不打 Key、不打 prompt
-            print("[ai.relay] %s -> %s" % ("own" if own else "public",
-                                           urlparse(target["endpoint"]).hostname or "?"))
-            req = urllib.request.Request(
-                target["endpoint"] + "/chat/completions",
-                data=payload,
-                headers={
-                    "Content-Type": "application/json",
-                    "Authorization": "Bearer " + target["key"],
-                    "Accept": "text/event-stream",
-                },
-                method="POST",
-            )
+            attempts = ai_model_attempts(target, own)
+            # 诊断日志：只留「哪条通道 + 上游主机 + 候选模型数」，不打 Key、不打 prompt
+            print("[ai.relay] %s -> %s models=%d" % (
+                "own" if own else "public",
+                urlparse(target["endpoint"]).hostname or "?", len(attempts)))
+            upstream = None
+            model = target["model"]
+            last_error = None
+            for model, temperature in attempts:
+                payload = {
+                    "model": model,
+                    "stream": True,
+                    "messages": [
+                        {"role": "system", "content": "你是临床医学考试辅导老师，回答准确、简洁、只说中文。"},
+                        {"role": "user", "content": prompt},
+                    ],
+                }
+                # 温度可选：有些模型只接受固定值（如 kimi-k3.2-flash 只允许 1），
+                # 所以不写死默认值，配了才发，没配就用上游默认。
+                if temperature is not None:
+                    payload["temperature"] = temperature
+                req = urllib.request.Request(
+                    target["endpoint"] + "/chat/completions",
+                    data=json.dumps(payload, ensure_ascii=False,
+                                    separators=(",", ":")).encode("utf-8"),
+                    headers={
+                        "Content-Type": "application/json",
+                        "Authorization": "Bearer " + target["key"],
+                        "Accept": "text/event-stream",
+                    },
+                    method="POST",
+                )
+                try:
+                    upstream = AI_OPENER.open(req, timeout=60)
+                    print("[ai.relay] 选用模型 %s（温度 %s）" % (model, temperature))
+                    break
+                except urllib.error.HTTPError as e:
+                    detail = ""
+                    try:
+                        detail = e.read(200).decode("utf-8", "replace")
+                    except Exception:
+                        pass
+                    print("[ai.relay] 上游 HTTP %s model=%s temp=%s %s"
+                          % (e.code, model, temperature, _scrub(detail)[:160]))
+                    last_error = e
+                    if own or e.code not in AI_RETRY_CODES:
+                        raise ApiError(502, "AI 服务返回 %s，请检查 Key、模型名与端点" % e.code)
+                    continue
+                except ApiError:
+                    raise
+                except Exception as e:
+                    print("[ai.relay] 上游连接失败 model=%s err=%s" % (model, type(e).__name__))
+                    last_error = e
+                    if own:
+                        raise ApiError(502, "AI 服务暂时不可用，请稍后重试")
+                    continue
+            else:
+                # 池里的模型全都没连上：退回最后一个错误，别把真实原因吞掉
+                if isinstance(last_error, urllib.error.HTTPError):
+                    raise ApiError(502, "AI 服务返回 %s，请检查 Key、模型名与端点" % last_error.code)
+                raise ApiError(502, "AI 服务暂时不可用，请稍后重试")
             try:
-                with AI_OPENER.open(req, timeout=60) as upstream:
+                with upstream as up:
                     # 公共通道：连上上游之后再扣额度。以前是先扣后连，连接超时这条路径
                     # 既不退额度也不回 200，用户当天的次数就白扣了。
                     if not own:
@@ -1563,10 +1659,12 @@ class AppHandler(SimpleHTTPRequestHandler):
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
                     self.send_header("Cache-Control", "no-store")
                     self.send_header("X-Accel-Buffering", "no")
+                    # 本次解析实际用的模型：前端在解析结果下方注明，学生知道自己看的是哪个模型写的
+                    self.send_header("X-AI-Model", str(model))
                     self.end_headers()
                     got_data = False
                     while True:
-                        chunk = upstream.read(1024)
+                        chunk = up.read(1024)
                         if not chunk:
                             break
                         got_data = True
@@ -1577,16 +1675,6 @@ class AppHandler(SimpleHTTPRequestHandler):
                 return None
             except (BrokenPipeError, ConnectionResetError):
                 return None
-            except urllib.error.HTTPError as e:
-                if day:
-                    ai_usage_refund(user["username"], day)
-                detail = ""
-                try:
-                    detail = e.read(200).decode("utf-8", "replace")
-                except Exception:
-                    pass
-                print("[ai.relay] 上游 HTTP %s %s" % (e.code, _scrub(detail)[:200]))
-                raise ApiError(502, "AI 服务返回 %s，请检查 Key、模型名与端点" % e.code)
             except ApiError:
                 raise
             except Exception:
@@ -2024,6 +2112,17 @@ def main():
             "",
         ]
         print("\n".join(banner), file=sys.stderr, flush=True)
+    # 公共 AI 通道：学生端「AI 增强解析」按钮只在通道开启时渲染，缺配置时整块消失，
+    # 启动就打一行状态，避免把「没配置」当成「按钮不见了」的前端 bug 去排查。
+    _ai = ai_proxy_config()
+    if _ai["enabled"]:
+        _pool = _ai["models"]
+        print("AI 公共通道：已开启（上游 %s，模型池 %d 个：%s，每日 %d 次；每次解析随机选一个）"
+              % (_ai["endpoint"], len(_pool), ", ".join(_pool), _ai["daily_limit"]), file=sys.stderr)
+    else:
+        _miss = [k for k in ("ENDPOINT", "KEY", "MODEL") if not _ai[k.lower()]]
+        print("AI 公共通道：未开启，缺少 %s（环境变量 ZYWKX_AI_ENDPOINT/KEY/MODEL 或 secrets/ai.env）；"
+              "学生端将不显示「AI 增强解析」按钮" % " / ".join(_miss), file=sys.stderr)
     server = ThreadingHTTPServer((args.host, args.port), AppHandler)
     server.store = store
     server.site_dir = site_dir

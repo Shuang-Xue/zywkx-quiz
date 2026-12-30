@@ -155,14 +155,14 @@ function exportMarks(){
   var body = ids.map(function(id, i){
     var q = byId.get(id);
     var opts = q.options.map(function(o, k){
-      return '<li class="' + (k === q.answer ? "ok" : "") + '"><b>' + LETTERS[k] + '．</b>' + esc(o) + '</li>';
+      return '<li class="' + (qAns(q).indexOf(k) >= 0 ? "ok" : "") + '"><b>' + LETTERS[k] + '．</b>' + esc(o) + '</li>';
     }).join("");
     var topic = TOPIC_MAP[id] ? ' <em>' + TOPIC_MAP[id] + '</em>' : "";
     return '<section>'
       + '<h3><span class="idx">' + (i + 1) + '</span>题库 ' + q.no + topic + '</h3>'
       + '<p class="stem">' + esc(q.stem.replace(/^\s*【[^】]*】\s*/, "")) + '</p>'
       + '<ul class="opts">' + opts + '</ul>'
-      + '<p class="ans">正确答案：' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</p>'
+      + '<p class="ans">正确答案：' + pickedText(q, qAns(q)) + '</p>'
       + (q.ex ? '<p class="ex"><b>解析</b>' + q.ex + '</p>' : '')
       + '</section>';
   }).join("");
@@ -334,13 +334,13 @@ function witemBody(id){
   if(!q) return "";
   var body = '<div class="wbody">';
   body += '<div class="row" style="color:var(--ink)">' + esc(q.stem.replace(/^\s*【[^】]*】\s*/, "")) + '</div>';
-  body += '<div class="row">你的选择：<b>' + (m.passed || m.picked == null ? "未作答" : LETTERS[m.picked] + "．" + esc(q.options[m.picked])) + '</b></div>';
-  body += '<div class="row">正确答案：<b>' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</b></div>';
+  body += '<div class="row">你的选择：<b>' + (m.passed || m.picked == null ? "未作答" : pickedText(q, m.picked)) + '</b></div>';
+  body += '<div class="row">正确答案：<b>' + pickedText(q, qAns(q)) + '</b></div>';
   body += '<div class="opts">';
   for(var i = 0; i < q.options.length; i++){
     var c = "opt locked", mk = "";
-    if(i === q.answer){ c += " ok"; mk = '<span class="mark">✓</span>'; }
-    else if(!m.passed && m.picked === i){ c += " no"; mk = '<span class="mark">✕</span>'; }
+    if(qAns(q).indexOf(i) >= 0){ c += " ok"; mk = '<span class="mark">✓</span>'; }
+    else if(!m.passed && pickedHas(m.picked, i)){ c += " no"; mk = '<span class="mark">✕</span>'; }
     else { c += " dim"; }
     body += '<div class="' + c + '"><span class="l">' + LETTERS[i] + '</span><span class="t">'
           + esc(q.options[i]) + '</span>' + mk + '</div>';

@@ -87,18 +87,18 @@ function exportMistakes(){
     if(!q) return "";                 // 题号失效（换库/题库改版）时跳过，别让导出整页崩掉
     var opts = q.options.map(function(o, k){
       var cls = "dim";
-      if(k === q.answer) cls = "ok";
-      else if(!m.passed && m.picked === k) cls = "no";
+      if(qAns(q).indexOf(k) >= 0) cls = "ok";
+      else if(!m.passed && pickedHas(m.picked, k)) cls = "no";
       return '<li class="' + cls + '"><b>' + LETTERS[k] + '．</b>' + esc(o) + '</li>';
     }).join("");
-    var yours = (m.passed || m.picked == null) ? "未作答" : (LETTERS[m.picked] + "．" + esc(q.options[m.picked]));
+    var yours = (m.passed || m.picked == null) ? "未作答" : pickedText(q, m.picked);
     var topic = TOPIC_MAP[id] ? ' <em>' + TOPIC_MAP[id] + '</em>' : "";
     return '<section>'
       + '<h3><span class="idx">' + (i + 1) + '</span>题库 ' + q.no + topic + '</h3>'
       + '<p class="stem">' + esc(q.stem.replace(/^\s*【[^】]*】\s*/, "")) + '</p>'
       + '<ul class="opts">' + opts + '</ul>'
       + '<p class="ans"><span class="bad">你的答案：' + yours + '</span>'
-      + '<span class="good">正确答案：' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</span></p>'
+      + '<span class="good">正确答案：' + pickedText(q, qAns(q)) + '</span></p>'
       + (q.ex ? '<p class="ex"><b>解析</b>' + q.ex + '</p>' : '')
       + '</section>';
   }).join("");

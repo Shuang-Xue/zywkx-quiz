@@ -86,14 +86,14 @@ function cramHTML(){
     + (isMemoDone(q.id) ? '<span class="pill dim">已背过</span>' : "");
   var opts = "";
   for(var k = 0; k < q.options.length; k++){
-    var right = (k === q.answer);
+    var right = qAns(q).indexOf(k) >= 0;
     opts += '<div class="opt locked' + (right ? " ok" : " dim") + '" data-i="' + k + '">'
           +   '<span class="l">' + LETTERS[k] + '</span>'
           +   '<span class="t">' + esc(q.options[k]) + '</span>'
           +   (right ? '<span class="mark">✓</span>' : "")
           + '</div>';
   }
-  var ex = q.ex ? q.ex : '<em>' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</em>，可对照教材再记一遍。';
+  var ex = q.ex ? q.ex : '<em>' + pickedText(q, qAns(q)) + '</em>，可对照教材再记一遍。';
   var actions = '<button class="btn ghost" id="btnCramPrev" type="button"' + (i <= 0 ? " disabled" : "") + '>上一题<span class="kbd">←</span></button>'
     + '<button class="btn primary" id="btnCramNext" type="button">下一题<span class="kbd">Enter</span></button>'
     + '<button class="btn ' + (c.auto ? "primary" : "ghost") + '" id="btnCramAuto" type="button">'

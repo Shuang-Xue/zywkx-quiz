@@ -232,13 +232,17 @@ async function refreshAiStatus(){
 function unescapeEx(s){
   return String(s).replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&").replace(/&quot;/g, '"');
 }
+/* 多选题的正确答案可能是多个：统一拼成 "B．乙；D．丁" 送进提示词 */
+function aiAnsText(q){
+  return qAns(q).map(function(i){ return LETTERS[i] + "．" + q.options[i]; }).join("；");
+}
 function buildAiPrompt(q){
   var opts = q.options.map(function(o, i){ return LETTERS[i] + "．" + o; }).join("\n");
   var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
-  return "请为下面这道单选题写一段更详细的解析，帮助理解和记忆。\n\n"
+  return "请为下面这道" + (qMulti(q) ? "多选题（答案不止一个，判断时必须逐项核对）" : "单选题") + "写一段更详细的解析，帮助理解和记忆。\n\n"
     + "题干：" + stem + "\n"
     + "选项：\n" + opts + "\n"
-    + "正确答案：" + LETTERS[q.answer] + "．" + q.options[q.answer] + "\n"
+    + "正确答案：" + aiAnsText(q) + "\n"
     + (q.ex ? "现有简析：" + unescapeEx(q.ex) + "\n" : "")
     + "\n要求：\n"
     + "1. 第一句点明考点归属（疾病、机制、诊断标准或治疗原则）；\n"
@@ -247,7 +251,38 @@ function buildAiPrompt(q){
     + "4. 最后给一句易错点或记忆提示；\n"
     + "5. 全文 200 至 350 字，纯中文，不使用 Markdown 符号与小标题。";
 }
-async function readSSEStream(res, out){
+/* 本次解析用的模型：服务端在 SSE 响应头 X-AI-Model 里回传，按题号缓存，
+   刷新页面后再看同一个解析也还能知道是哪个模型写的。 */
+var AI_MODEL_KEY = "zywkx_ai_model";
+function aiModelGet(ck){
+  try{ var m = JSON.parse(localStorage.getItem(AI_MODEL_KEY) || "{}"); return (typeof m[ck] === "string") ? m[ck] : ""; }
+  catch(e){ return ""; }
+}
+function aiModelSet(ck, model){
+  if(!model) return;
+  try{
+    var m = JSON.parse(localStorage.getItem(AI_MODEL_KEY) || "{}");
+    m[ck] = model;
+    var keys = Object.keys(m);
+    if(keys.length > 200){ keys.slice(0, keys.length - 200).forEach(function(k){ delete m[k]; }); }
+    localStorage.setItem(AI_MODEL_KEY, JSON.stringify(m));
+  }catch(e){}
+}
+/* 在解析结果下方注明模型；没有模型信息（旧缓存 / 离线版浏览器直连）就整行隐藏 */
+function showAiModel(elId, model){
+  var el = document.getElementById(elId);
+  if(!el) return;
+  if(!model){ el.hidden = true; el.textContent = ""; return; }
+  el.textContent = "解析模型：" + model;
+  el.hidden = false;
+}
+async function readSSEStream(res, out, onMeta){
+  // 公共通道每次随机挑一个模型，服务端把本次实际用的模型放在响应头里
+  if(onMeta){
+    var mm = "";
+    try{ mm = res.headers.get("X-AI-Model") || ""; }catch(e){}
+    if(mm) onMeta(mm);
+  }
   var reader = res.body.getReader();
   var dec = new TextDecoder();
   var buf = "", text = "";
@@ -274,7 +309,7 @@ async function readSSEStream(res, out){
   if(!text) out.textContent = "（模型没有返回内容，请检查模型名与端点）";
   return text;
 }
-async function streamAI(cfg, q, out, prompt){
+async function streamAI(cfg, q, out, prompt, onMeta){
   var text = prompt || buildAiPrompt(q);
   // 离线单文件版 / 纯静态演示版没有本站服务端，只能浏览器直连（会受厂商跨域限制）
   if(OFFLINE || DEMO){
@@ -296,7 +331,7 @@ async function streamAI(cfg, q, out, prompt){
       try{ msg = (await res.text()).slice(0, 90); }catch(e){}
       throw new Error("HTTP " + res.status + (msg ? "：" + msg : ""));
     }
-    return readSSEStream(res, out);
+    return readSSEStream(res, out, onMeta);
   }
   // 在线版：自备 API 也走本站服务端中转，绕开厂商不返回 CORS 头导致的失败
   var r2 = await fetch("/api/ai/proxy", {
@@ -317,9 +352,9 @@ async function streamAI(cfg, q, out, prompt){
     err.status = r2.status;
     throw err;
   }
-  return readSSEStream(r2, out);
+  return readSSEStream(r2, out, onMeta);
 }
-async function streamAIProxy(q, out, prompt){
+async function streamAIProxy(q, out, prompt, onMeta){
   // 公共体验通道：不带任何凭据，由服务端用自己的密钥中转并计额度
   var res = await fetch("/api/ai/proxy", {
     method: "POST",
@@ -338,7 +373,7 @@ async function streamAIProxy(q, out, prompt){
     err.status = res.status;
     throw err;
   }
-  return readSSEStream(res, out);
+  return readSSEStream(res, out, onMeta);
 }
 async function runAI(q, regen){
   if(!q) return;
@@ -348,12 +383,16 @@ async function runAI(q, regen){
   if(!aiReady()){ toast("AI 解析暂不可用，请在「我的」配置自己的 API"); return; }
   var ck = st.activeBank + ":" + q.id;
   var useOwn = aiUsingOwn();
+  // 公共通道每次随机挑一个模型，服务端在响应头回传本次实际用的模型
+  var usedModel = "";
+  function onMeta(m){ usedModel = m; showAiModel("aiModelNote", m); }
   if(!regen){
     // 已生成过（本机缓存）直接展示，不扣次数；再次点击「重新生成」才重新调用（重复生成也计 1 次）
     var hit = aiCache[ck] || aiOutGet(ck);
     if(hit){
       aiCache[ck] = hit;
       out.hidden = false; out.textContent = hit;
+      showAiModel("aiModelNote", aiModelGet(ck));
       btn.textContent = "✨ 重新生成";
       var agHit = document.getElementById("btnAiAgain");
       if(agHit) agHit.hidden = false;
@@ -364,10 +403,12 @@ async function runAI(q, regen){
   out.textContent = "正在生成…";
   btn.disabled = true; btn.textContent = "生成中…";
   try{
-    var text = useOwn ? await streamAI(aiCfg(), q, out) : await streamAIProxy(q, out);
+    var text = useOwn ? await streamAI(aiCfg(), q, out, null, onMeta)
+                      : await streamAIProxy(q, out, null, onMeta);
     if(!text) throw new Error("EMPTY_REPLY");
     aiCache[ck] = text;
     aiOutSet(ck, text);
+    aiModelSet(ck, usedModel);
     var agNew = document.getElementById("btnAiAgain");
     if(agNew) agNew.hidden = false;
     if(!useOwn){
@@ -419,14 +460,18 @@ async function runAIFollow(q){
     + "\n\n这次请完全换一种讲法：用最通俗的生活化类比讲机制，逐个选项说清为什么不选，最后给一句记忆口诀；"
     + "不要重复上一版的原句，不要使用 Markdown 符号，200 至 300 字，纯中文。";
   var useOwn = aiUsingOwn();
+  var followModel = "";
+  function onFollowMeta(m){ followModel = m; showAiModel("aiModelNote", m); }
   btn.disabled = true;
   if(ai){ ai.disabled = true; ai.textContent = "生成中…"; }
   out.hidden = false; out.textContent = "正在换个说法…";
   try{
-    var text = useOwn ? await streamAI(aiCfg(), q, out, prompt) : await streamAIProxy(q, out, prompt);
+    var text = useOwn ? await streamAI(aiCfg(), q, out, prompt, onFollowMeta)
+                      : await streamAIProxy(q, out, prompt, onFollowMeta);
     if(!text) throw new Error("EMPTY_REPLY");
     aiCache[ck] = text;
     aiOutSet(ck, text);
+    aiModelSet(ck, followModel);
     if(!useOwn) refreshAiStatus();
   }catch(e){
     console.warn("[ai] 换个说法失败 status=" + (e && e.status) + " msg=" + (e && e.message) + " own=" + useOwn);
@@ -451,12 +496,12 @@ function buildAiCheckPrompt(q){
   var opts = q.options.map(function(o, i){ return LETTERS[i] + "．" + o; }).join("\n");
   var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
   var bk = BANK_MAP[st.activeBank] || {};
-  return "请以医学考试命题审核老师的身份，核对下面这道单选题本身有没有出题缺陷。"
+  return "请以医学考试命题审核老师的身份，核对下面这道" + (qMulti(q) ? "多选题（答案应为 2 个及以上）" : "单选题") + "本身有没有出题缺陷。"
     + "不要默认它是对的，也不要为了让题库答案成立而编造理由。\n\n"
     + "题库：" + (bk.name || "未知") + "　题号：" + q.no + "\n"
     + "题干：" + stem + "\n"
     + "选项：\n" + opts + "\n"
-    + "题库给出的答案：" + LETTERS[q.answer] + "．" + q.options[q.answer] + "\n"
+    + "题库给出的答案：" + aiAnsText(q) + "\n"
     + (q.ex ? "题库自带解析：" + unescapeEx(q.ex) + "\n" : "题库没有提供解析。\n")
     + (q.off ? "注意：这道题已被标注「可能非本库题目（" + q.off + "）」，请判断它是否属于本学科。\n" : "")
     + (q.fimg ? "注意：这道题缺少配图，题干可能依赖一张影像或示意图。\n" : "")
@@ -493,7 +538,7 @@ function reportAiDoubt(q, text){
     reason: lines.join("；").slice(0, 600)
   }).catch(function(e){ console.warn("[ai] 质疑上报失败 status=" + (e && e.status)); });
 }
-function renderAiCheck(out, q, text){
+function renderAiCheck(out, q, text, model){
   var v = aiCheckVerdict(text);
   var chip = v === "ok" ? '<span class="aichip ok">可能没问题</span>'
     : v === "bad" ? '<span class="aichip bad">可能有问题</span>' : "";
@@ -504,6 +549,7 @@ function renderAiCheck(out, q, text){
   }
   out.hidden = false;
   out.innerHTML = chip + '<div class="aicktext">' + esc(body) + '</div>'
+    + (model ? '<div class="aimodel">解析模型：' + esc(model) + '</div>' : '')
     + (v === "bad" ? '<button class="linkbtn" id="btnCheckReport" type="button">反馈给管理员（附带题库与题号）</button>' : "");
   var r = document.getElementById("btnCheckReport");
   if(r) r.addEventListener("click", function(){ openReport(q.id); });
@@ -519,17 +565,21 @@ async function runAICheck(q){
   var useOwn = aiUsingOwn();
   // 核过一次就存本机，再点不重复消耗次数（换题或清缓存后才会重新问）
   var hit = aiCache[ck] || aiOutGet(ck);
-  if(hit){ renderAiCheck(out, q, hit); return; }
+  if(hit){ renderAiCheck(out, q, hit, aiModelGet(ck)); return; }
   var prompt = buildAiCheckPrompt(q);
   out.hidden = false;
   out.textContent = "正在核对题干、选项与答案是否自相矛盾…";
   btn.disabled = true;
+  var checkModel = "";
+  function onCheckMeta(m){ checkModel = m; }
   try{
-    var text = useOwn ? await streamAI(aiCfg(), q, out, prompt) : await streamAIProxy(q, out, prompt);
+    var text = useOwn ? await streamAI(aiCfg(), q, out, prompt, onCheckMeta)
+                      : await streamAIProxy(q, out, prompt, onCheckMeta);
     if(!text) throw new Error("EMPTY_REPLY");
     aiCache[ck] = text;
     aiOutSet(ck, text);
-    renderAiCheck(out, q, text);
+    aiModelSet(ck, checkModel);
+    renderAiCheck(out, q, text, checkModel);
     if(!useOwn) refreshAiStatus();
   }catch(e){
     console.warn("[ai] 题目自查失败 status=" + (e && e.status) + " msg=" + (e && e.message) + " own=" + useOwn);

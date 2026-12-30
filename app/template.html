@@ -706,6 +706,10 @@ canvas#radar{width:100%;max-width:340px;height:300px;flex:1 1 250px}
 /* ---------- AI 解析提示 ---------- */
 .ai-note{margin-top:7px;font-size:11px;color:var(--ink-4);line-height:1.6}
 .ai-note:before{content:"⚠ ";color:var(--gold)}
+/* 公共通道每次随机挑选模型，解析结果下方注明本次用的是哪个 */
+.aimodel{margin-top:6px;font-size:11px;color:var(--ink-4);line-height:1.6;letter-spacing:.01em}
+.aiout .aimodel{margin-top:8px;font-size:11px}
+[data-theme="dark"] .aimodel{color:var(--ink-3)}
 
 /* ---------- 手动同步按钮 ---------- */
 .syncbtn{width:25px;height:25px;border-radius:50%;border:1px solid var(--line);background:var(--card);

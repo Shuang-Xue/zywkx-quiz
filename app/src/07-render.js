@@ -140,7 +140,7 @@ function questionHTML(){
     else meta += '<span class="pill hot">错题重练</span>';
     meta += '<span class="pill">不计入正确率</span>';
   }else{
-    meta += '<span class="pill">单选题</span>';
+    meta += '<span class="pill' + (qMulti(q) ? ' hot' : '') + '">' + (qMulti(q) ? '多选题' : '单选题') + '</span>';
   }
   meta += '<span class="pill">题库 ' + q.no + '</span>';
   meta += '<span class="pill combo' + (st.combo ? '' : ' dim') + '">连对 ' + (Number(st.combo) || 0) + ' 题</span>';
@@ -161,23 +161,32 @@ function questionHTML(){
 
   var opts = "";
   // 液体玻璃选中胶囊（v3.8.0）：位移走 transition（弹簧），拉伸走 @keyframes（线性）
-  var _pickTo = (st.picked != null) ? st.picked : -1;
+  // 多选：胶囊只跟最后一次勾选的那个选项走（st.pickedPad = 最近点的下标）
+  var _isMulti = qMulti(q);
+  var _pickTo = _isMulti ? ((st.picked != null && typeof st.pickedPad === "number") ? st.pickedPad : -1)
+                         : ((typeof st.picked === "number") ? st.picked : -1);
   var _capOn = (_pickTo >= 0);
-  var _capCorrect = st.revealed && st.picked === q.answer;
-  var _capBad = st.revealed && st.picked != null && st.picked !== q.answer;
+  var _capCorrect = st.revealed && ansEq(q, st.picked);
+  var _capBad = st.revealed && st.picked != null && !_capCorrect;
   opts += '<div class="gl-cap' + (_capCorrect ? ' correct' : (_capBad ? ' bad' : '')) + '" id="glCap"' + (_capOn ? '' : ' hidden') + '>'
         +   '<div class="gl-liq"><i class="gl-ref"></i><i class="gl-shine"></i></div>'
         + '</div>';
+  var _correctAns = qAns(q);
   for(var i=0;i<q.options.length;i++){
     var cls = "opt";
     var mark = "";
     if(st.revealed){
       cls += " locked";
-      if(i === q.answer){ cls += " ok"; mark = '<span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.6l4.2 4.2L19 7"/></svg></span>'; }
-      else if(st.picked === i){ cls += " no"; mark = '<span class="mark">✕</span>'; }
+      if(_correctAns.indexOf(i) >= 0){
+        cls += " ok";
+        mark = '<span class="mark"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12.6l4.2 4.2L19 7"/></svg></span>';
+        if(_isMulti && !pickedHas(st.picked, i)) cls += " missed";   // 多选漏选：标出该选的
+      }
+      else if(pickedHas(st.picked, i)){ cls += " no"; mark = '<span class="mark">✕</span>'; }
       else { cls += " dim"; }
-    }else if(st.picked === i){
+    }else if(pickedHas(st.picked, i)){
       cls += " sel";
+      if(_isMulti) mark = '<span class="mark">✓</span>';
     }
     opts += '<div class="' + cls + '" data-i="' + i + '" role="button" tabindex="0">'
           +   '<span class="l">' + LETTERS[i] + '</span>'
@@ -195,7 +204,10 @@ function questionHTML(){
   if(!st.revealed){
     actions += memoBtn;
     actions += backBtn;
-    if(fast){
+    if(_isMulti){
+      actions += '<div class="fastline">多选题：点选项切换勾选，选齐全部正确项后按「提交作答」（至少选 2 项）</div>';
+      actions += '<button class="btn primary" id="btnSubmit"' + (st.picked == null ? " disabled" : "") + '>提交作答<span class="kbd">Enter</span></button>';
+    }else if(fast){
       actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交'
                + ((st.settings && st.settings.autoNext) ? '；答对后自动进入下一题' : '')
                + '</div>';
@@ -236,28 +248,41 @@ function questionHTML(){
        + '</div>';
 }
 function feedbackHTML(q){
-  var ok = st.picked === q.answer;
+  var ok = ansEq(q, st.picked);
   var head, cls;
   if(st.passed){ cls = "pass"; head = '未作答 · 已记入错题本'; }
   else if(ok){ cls = "ok"; head = '回答正确'; }
   else { cls = "no"; head = '回答错误 · 已记入错题本'; }
   var icon = st.passed ? "–" : (ok ? "✓" : "✕");
+  var _pl = pickedArr(st.picked);
+  var yourTxt = _pl.map(function(i){ return LETTERS[i] + '．' + esc(q.options[i]); }).join('　');
+  var ansTxt = qAns(q).map(function(i){ return LETTERS[i] + '．' + esc(q.options[i]); }).join('　');
   var yourLine = "";
   if(st.passed){
     yourLine = '<div class="ansline">你的选择：<b>未作答</b>（选择「不会」跳过）</div>';
   }else if(ok){
-    yourLine = '<div class="ansline">你的选择：<b>' + LETTERS[st.picked] + '．' + esc(q.options[st.picked]) + '</b></div>';
+    yourLine = '<div class="ansline">你的选择：<b>' + yourTxt + '</b></div>';
   }else{
-    yourLine = '<div class="ansline">你的选择：<b style="color:var(--danger)">' + LETTERS[st.picked] + '．' + esc(q.options[st.picked]) + '</b></div>';
+    yourLine = '<div class="ansline">你的选择：<b style="color:var(--danger)">' + (yourTxt || '—') + '</b></div>';
   }
-  var ex = q.ex ? q.ex : '本题答案为 <em>' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</em>。可结合教材相应章节复盘该考点。';
+  var ex = q.ex ? q.ex : '本题答案为 <em>' + ansTxt + '</em>。可结合教材相应章节复盘该考点。';
   var aiBlock = "";
   if(aiReady()){
     aiBlock = '<div class="aiwrap"><button class="btn ghost sm" id="btnAI" type="button">✨ AI 增强解析</button>'
-            + '<div class="aiout" id="aiOut" hidden></div>'
-            + '<button class="btn ghost sm" id="btnAiAgain" type="button" hidden>我还是不懂，换个说法</button>'
+                + '<div class="aiout" id="aiOut" hidden></div>'
+                + '<div class="aimodel" id="aiModelNote" hidden></div>'
+                + '<button class="btn ghost sm" id="btnAiAgain" type="button" hidden>我还是不懂，换个说法</button>'
             + '<button class="btn ghost sm" id="btnAiCheck" type="button">🔍 题目有没有可能出错？</button>'
             + '<div class="aiout" id="aiCheckOut" hidden></div></div>';
+  }else if(!OFFLINE && !DEMO){
+    // 公共通道没开（服务端缺 ZYWKX_AI_*）时原来整块不渲染，学生只会看到按钮凭空消失。
+    // 留一行说明，把「没配置」和「功能坏了」区分开。
+    if(!window.__aiOffLogged){
+      window.__aiOffLogged = 1;
+      try{ console.warn("[ai] 公共通道未开通（aiReady=false）：解析区改显示「AI 增强解析暂未开通」提示，不再是空白"); }catch(e){}
+    }
+    aiBlock = '<div class="aiwrap"><div class="ai-note" id="aiOffNote">'
+            + 'AI 增强解析暂未开通（公共通道未配置），可在「我的 → AI 增强解析」填自己的 API 后使用。</div></div>';
   }
   var aiNote = "";
   if(q.ex){
@@ -268,7 +293,7 @@ function feedbackHTML(q){
        +   '<div class="verdict ' + cls + '"><span class="ico">' + icon + '</span>' + head
        +     '</div>'
        +   yourLine
-       +   '<div class="ansline">正确答案：<b style="color:var(--green)">' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</b></div>'
+       +   '<div class="ansline">正确答案：<b style="color:var(--green)">' + ansTxt + '</b></div>'
        +   '<div class="ex"><div class="exh">解 析</div><div class="ext">' + ex + '</div></div>'
        +   aiNote
        +   aiBlock
@@ -292,6 +317,7 @@ function memoHTML(){
   var stem = q.stem.replace(/^\s*【[^】]*】\s*/, "");
   var meta = '<span class="pill hot">背题模式</span>'
     + '<span class="pill">题库 ' + q.no + '</span>'
+    + '<span class="pill' + (qMulti(q) ? ' hot' : '') + '">' + (qMulti(q) ? '多选题' : '单选题') + '</span>'
     + '<span class="pill dim">第 ' + (pos + 1) + ' / ' + ids.length + ' 题</span>';
   if(isMemoDone(q.id)) meta += '<span class="pill hot">✓ 已背过</span>';
   var _onlyNew = !!(st.settings && st.settings.memoOnlyNew);
@@ -306,7 +332,7 @@ function memoHTML(){
 
   var opts = "";
   for(var i=0;i<q.options.length;i++){
-    var right = (i === q.answer);
+    var right = qAns(q).indexOf(i) >= 0;
     var cls = "opt locked" + (right ? " ok" : " dim");
     opts += '<div class="' + cls + '" data-i="' + i + '">'
           +   '<span class="l">' + LETTERS[i] + '</span>'
@@ -315,16 +341,20 @@ function memoHTML(){
           + '</div>';
   }
 
-  var ex = q.ex ? q.ex : '本题答案为 <em>' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</em>。可结合教材相应章节对照记忆。';
+  var _ansTxt = qAns(q).map(function(i){ return LETTERS[i] + '．' + esc(q.options[i]); }).join('　');
+  var ex = q.ex ? q.ex : '本题答案为 <em>' + _ansTxt + '</em>。可结合教材相应章节对照记忆。';
   var aiBlock = aiReady()
     ? '<div class="aiwrap"><button class="btn ghost sm" id="btnAI" type="button">✨ AI 增强解析</button>'
       + '<div class="aiout" id="aiOut" hidden></div>'
+            + '<div class="aimodel" id="aiModelNote" hidden></div>'
             + '<button class="btn ghost sm" id="btnAiAgain" type="button" hidden>我还是不懂，换个说法</button>'
             + '<button class="btn ghost sm" id="btnAiCheck" type="button">🔍 题目有没有可能出错？</button>'
             + '<div class="aiout" id="aiCheckOut" hidden></div></div>'
-    : '';
+    : ((OFFLINE || DEMO) ? ''
+      : '<div class="aiwrap"><div class="ai-note" id="aiOffNote">'
+        + 'AI 增强解析暂未开通（公共通道未配置），可在「我的 → AI 增强解析」填自己的 API 后使用。</div></div>');
   var fb = '<div class="fb">'
-    + '<div class="verdict ok"><span class="ico">✓</span>正确答案 ' + LETTERS[q.answer] + '．' + esc(q.options[q.answer]) + '</div>'
+    + '<div class="verdict ok"><span class="ico">✓</span>正确答案 ' + _ansTxt + '</div>'
     + '<div class="ex"><div class="exh">解 析</div><div class="ext">' + ex + '</div></div>'
     + aiBlock
     + '<div class="shade" style="margin-top:12px">背题模式只按题号翻题看答案，不计入已练题数与正确率。想真正做一遍可点「背完这题」。</div>'

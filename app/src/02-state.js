@@ -124,7 +124,8 @@ function dueMistakes(){
 /* ---------- 考试倒计时（v3.9.0：按题库各配一个考试日）---------- */
 /* 默认值来自题库自身的考试安排：外科学 1/4、两套内科学 1/6。settings.examDates 里
    有值时按日期输入框的值为准，留空表示该库不显示倒计时。 */
-var EXAM_DATE_DEFAULT = { waike: "2027-01-04", neike_xt: "2027-01-06", neike_xt_a2: "2027-01-06" };
+var EXAM_DATE_DEFAULT = { waike: "2027-01-04", waike_xt: "2027-01-04", waike_xt_m: "2027-01-04",
+                          neike_xt: "2027-01-06", neike_xt_a2: "2027-01-06" };
 function baseBankId(bankId){
   return String(bankId || st.activeBank || "").split("@")[0];   // 分库虚拟 id 归到父库
 }
@@ -291,7 +292,7 @@ function pushHist(sn){
 function applySnap(sn){
   clearAutoNext();
   st.cur = sn.id;
-  st.picked = (typeof sn.picked === "number") ? sn.picked : null;
+  st.picked = (typeof sn.picked === "number" || Array.isArray(sn.picked)) ? sn.picked : null;
   st.revealed = !!sn.revealed;
   st.passed = !!sn.passed;
   padSel = 0;
@@ -458,6 +459,16 @@ function pick(idx){
   if(st.revealed || st.cur == null) return;
   var q = byId.get(st.cur);
   if(idx < 0 || idx >= q.options.length) return;
+  if(qMulti(q)){
+    // 多选：点击切换勾选，不做即时判分（极速模式对多选不生效，需手动提交）
+    var arr = pickedArr(st.picked), at = arr.indexOf(idx);
+    if(at >= 0) arr.splice(at, 1); else arr.push(idx);
+    arr.sort(function(a, b){ return a - b; });
+    st.picked = arr.length ? arr : null;
+    st.pickedPad = arr.length ? idx : null;   // 胶囊跟最后一次点的那个选项
+    save(); render();
+    return;
+  }
   st.picked = idx;
   if(st.settings && st.settings.instant){ submit(); return; }
   save(); render();
@@ -465,7 +476,7 @@ function pick(idx){
 function submit(){
   if(st.cur == null || st.revealed || st.picked == null) return;
   var q = byId.get(st.cur);
-  var ok = st.picked === q.answer;
+  var ok = ansEq(q, st.picked);
   st.revealed = true;
   markActive();
   st.combo = ok ? (Number(st.combo) || 0) + 1 : 0;

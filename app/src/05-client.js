@@ -92,7 +92,8 @@ function padTick(){
           if(st.revealed){ serveNext(); }
           else if(opts.length){
             pick(padSel);
-            if(!st.revealed) submit();
+            // 多选题用十字键勾选、A 切换；判分要手动提交，避免勾一半就交卷
+            if(!st.revealed && !qMulti(byId.get(st.cur))) submit();
           }
         }
         if(padEdge(gp, 1)){                      // B：不会 / 下一题
