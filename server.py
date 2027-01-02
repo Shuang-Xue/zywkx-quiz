@@ -327,10 +327,21 @@ AI_PUBLIC_SWITCH_TTL = 5.0
 _AI_SWITCH_CACHE = {"at": 0.0, "on": True, "persisted": True, "overrides": {}}
 
 
-def ai_public_switch_on(store, force=False):
+def ai_public_cache_snapshot():
+    with _CACHE_MUTEX:
+        return (_AI_SWITCH_CACHE["at"], bool(_AI_SWITCH_CACHE["on"]),
+                bool(_AI_SWITCH_CACHE["persisted"]), dict(_AI_SWITCH_CACHE.get("overrides") or {}))
+
+
+def ai_switch_cache_state(store, force=False):
+    """读取并缓存 (开关, overrides, persisted)；网络读库放在锁外，更新缓存时加锁防竞态。"""
     now = time.time()
-    if not force and _AI_SWITCH_CACHE["at"] and now - _AI_SWITCH_CACHE["at"] < AI_PUBLIC_SWITCH_TTL:
-        return _AI_SWITCH_CACHE["on"]
+    with _CACHE_MUTEX:
+        if not force and _AI_SWITCH_CACHE["at"] and now - _AI_SWITCH_CACHE["at"] < AI_PUBLIC_SWITCH_TTL:
+            return (bool(_AI_SWITCH_CACHE["on"]), dict(_AI_SWITCH_CACHE.get("overrides") or {}),
+                    bool(_AI_SWITCH_CACHE["persisted"]))
+        prev_on = bool(_AI_SWITCH_CACHE["on"])
+        prev_ov = dict(_AI_SWITCH_CACHE.get("overrides") or {})
     persisted = True
     val = None
     ov_raw = None
@@ -341,7 +352,7 @@ def ai_public_switch_on(store, force=False):
         # 云库未执行 app_settings 迁移时退回默认开启（或本进程最近一次设定值）
         persisted = False
         traceback.print_exc()
-    on = bool(_AI_SWITCH_CACHE["on"]) if val is None and not persisted else (True if val is None else str(val) == "1")
+    on = prev_on if val is None and not persisted else (True if val is None else str(val) == "1")
     overrides = {}
     if ov_raw:
         try:
@@ -351,28 +362,38 @@ def ai_public_switch_on(store, force=False):
         except Exception:
             overrides = {}
     elif not persisted:
-        overrides = _AI_SWITCH_CACHE.get("overrides") or {}
-    _AI_SWITCH_CACHE["at"] = now
-    _AI_SWITCH_CACHE["on"] = on
-    _AI_SWITCH_CACHE["persisted"] = persisted
-    _AI_SWITCH_CACHE["overrides"] = overrides
-    return on
+        overrides = prev_ov
+    with _CACHE_MUTEX:
+        # 读库期间若已被管理员写入或另一线程刷新过更新的缓存，不覆盖新值
+        cur_at = _AI_SWITCH_CACHE["at"]
+        if cur_at and cur_at >= now:
+            return (bool(_AI_SWITCH_CACHE["on"]), dict(_AI_SWITCH_CACHE.get("overrides") or {}),
+                    bool(_AI_SWITCH_CACHE["persisted"]))
+        _AI_SWITCH_CACHE["at"] = now
+        _AI_SWITCH_CACHE["on"] = on
+        _AI_SWITCH_CACHE["persisted"] = persisted
+        _AI_SWITCH_CACHE["overrides"] = dict(overrides)
+    return on, dict(overrides), persisted
+
+
+def ai_public_switch_on(store, force=False):
+    return ai_switch_cache_state(store, force=force)[0]
 
 
 def ai_public_config(store, force=False):
-    on = ai_public_switch_on(store, force=force)
-    return ai_proxy_config(public_switch=on, overrides=_AI_SWITCH_CACHE.get("overrides") or {})
+    on, ov, _ = ai_switch_cache_state(store, force=force)
+    return ai_proxy_config(public_switch=on, overrides=ov)
 
 
 def ai_channel_admin_payload(store, force=True):
     cfg = ai_public_config(store, force=force)
-    ov = _AI_SWITCH_CACHE.get("overrides") or {}
+    _, _, persisted, ov = ai_public_cache_snapshot()
     return {
         "ok": True,
         "switchOn": bool(cfg["public_switch"]),
         "configured": bool(cfg["cred_enabled"]),
         "enabled": bool(cfg["enabled"]),
-        "persisted": bool(_AI_SWITCH_CACHE["persisted"]),
+        "persisted": persisted,
         "endpoint": cfg["endpoint"],
         "endpointOverridden": bool(ov.get("endpoint")),
         "keyConfigured": bool(cfg["key"]),
@@ -438,6 +459,10 @@ def parse_ai_channel_overrides(body, current):
     return out
 
 
+AI_PUBLIC_MAX_ATTEMPTS = 4
+AI_RELAY_TOTAL_BUDGET = 55.0
+
+
 def ai_model_attempts(target, own):
     """返回本次要依次尝试的 [(模型, 温度), …]。
 
@@ -461,6 +486,11 @@ def ai_model_attempts(target, own):
     for m in queue:
         for t in temps:
             attempts.append((m, t))
+    # 公共通道限制最多 4 次尝试（外层另有总耗时预算与单次超时），避免 9 模型×2 温度
+    # 最坏 18 次 × 60s 长时间占满 ThreadingHTTPServer 工作线程。
+    if not own and len(attempts) > AI_PUBLIC_MAX_ATTEMPTS:
+        print("[ai.relay] 候选尝试 %d 次截断为 %d 次" % (len(attempts), AI_PUBLIC_MAX_ATTEMPTS))
+        attempts = attempts[:AI_PUBLIC_MAX_ATTEMPTS]
     return attempts
 
 
@@ -1363,14 +1393,20 @@ class SupabaseStore:
         return None
 
     def refund_ai_credit(self, username, updated_at):
-        row = self.get_ai_credits(username)
-        if row is None:
-            return
-        left = int(row.get("balance") or 0)
-        self._req("PATCH", "ai_credits",
-                  params={"username": "eq." + username, "balance": "eq.%d" % left},
-                  body={"balance": left + 1, "updated_at": updated_at},
-                  prefer="return=minimal")
+        """原子退 1 次：与 consume_ai_credit 相同的 CAS 重试，避免并发退还时丢次数。"""
+        for _ in range(5):
+            row = self.get_ai_credits(username)
+            if row is None:
+                return False
+            left = int(row.get("balance") or 0)
+            res = self._req("PATCH", "ai_credits",
+                            params={"username": "eq." + username, "balance": "eq.%d" % left},
+                            body={"balance": left + 1, "updated_at": updated_at},
+                            prefer="return=representation")
+            if isinstance(res, list) and res:
+                return True
+        print("[ai.credits] refund CAS 重试 5 次未成功 user=%s" % username)
+        return False
 
     def create_session(self, kind, username, thash, expires_at, created_at):
         self._insert("sessions", {"token_hash": thash, "kind": kind, "username": username,
@@ -1986,7 +2022,12 @@ class AppHandler(SimpleHTTPRequestHandler):
             upstream = None
             model = target["model"]
             last_error = None
-            for model, temperature in attempts:
+            relay_start = time.time()
+            for attempt_i, (model, temperature) in enumerate(attempts):
+                elapsed = time.time() - relay_start
+                if attempt_i > 0 and elapsed >= AI_RELAY_TOTAL_BUDGET:
+                    print("[ai.relay] 达到总耗时预算 %.0fs，停止重试（已尝试 %d 次）" % (AI_RELAY_TOTAL_BUDGET, attempt_i))
+                    break
                 payload = {
                     "model": model,
                     "stream": True,
@@ -2011,8 +2052,13 @@ class AppHandler(SimpleHTTPRequestHandler):
                     method="POST",
                 )
                 try:
-                    upstream = AI_OPENER.open(req, timeout=60)
-                    print("[ai.relay] 选用模型 %s（温度 %s）" % (model, temperature))
+                    if own:
+                        timeout_s = 60
+                    else:
+                        timeout_s = max(5, min(20, int(AI_RELAY_TOTAL_BUDGET - (time.time() - relay_start))))
+                    upstream = AI_OPENER.open(req, timeout=timeout_s)
+                    print("[ai.relay] 选用模型 %s（温度 %s，第 %d 次尝试，耗时 %.1fs）"
+                          % (model, temperature, attempt_i + 1, time.time() - relay_start))
                     break
                 except urllib.error.HTTPError as e:
                     detail = ""
@@ -2347,7 +2393,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 raise ApiError(400, "缺少要修改的字段（enabled 或配置项）")
             if has_switch and not isinstance(body.get("enabled"), bool):
                 raise ApiError(400, "参数不正确：enabled 需为布尔值")
-            cur_ov = dict(_AI_SWITCH_CACHE.get("overrides") or {})
+            _, _, _, cur_ov = ai_public_cache_snapshot()
             next_ov = parse_ai_channel_overrides(body, cur_ov) if has_cfg else cur_ov
             ts = now_iso()
             try:
@@ -2358,11 +2404,12 @@ class AppHandler(SimpleHTTPRequestHandler):
             except Exception:
                 traceback.print_exc()
                 raise ApiError(503, "保存失败：云数据库 app_settings 表不可用，请联系管理员检查迁移")
-            _AI_SWITCH_CACHE["at"] = time.time()
-            if has_switch:
-                _AI_SWITCH_CACHE["on"] = bool(body["enabled"])
-            _AI_SWITCH_CACHE["persisted"] = True
-            _AI_SWITCH_CACHE["overrides"] = next_ov
+            with _CACHE_MUTEX:
+                _AI_SWITCH_CACHE["at"] = time.time()
+                if has_switch:
+                    _AI_SWITCH_CACHE["on"] = bool(body["enabled"])
+                _AI_SWITCH_CACHE["persisted"] = True
+                _AI_SWITCH_CACHE["overrides"] = dict(next_ov)
             if has_switch:
                 on_txt = "开启公共 AI 解析通道" if body["enabled"] else "关闭公共 AI 解析通道"
                 store.audit(caller, "ai.public.toggle", "public", mask_ip(self.client_ip()), on_txt)

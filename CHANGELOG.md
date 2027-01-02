@@ -6,6 +6,12 @@
 
 ## 未发布（静默开发中，发布时并入下一个版本）
 
+### 多选交互与并发健壮性修复（P1/P2）
+- **多选提交一致性**：只勾选 1 项时「提交作答」按钮禁用，`submit()`（含键盘 Enter）同步拦截并提示至少选 2 项，与页面提示一致。
+- **回看胶囊恢复**：`snapNow()` / `applySnap()` 快照增加 `pickedPad`，回看上一题多选时液体玻璃胶囊回到上次勾选的选项。
+- **AI 重试预算**：公共通道单次请求最多尝试 `4` 次（`AI_PUBLIC_MAX_ATTEMPTS`），总耗时预算 `55s`、单次连接超时上限 `20s`（自备 API 仍为单模型最多 2 次、超时 60s），防止上游抖动占满服务线程。
+- **并发安全**：`SupabaseStore.refund_ai_credit()` 改为与 `consume_ai_credit()` 相同的 5 次 CAS 重试（`return=representation` 校验命中行数）；`_AI_SWITCH_CACHE` 所有读写统一加 `_CACHE_MUTEX` 保护（网络读库放锁外），开关与覆盖配置同快照读取。
+- **仓库整洁**：`banks/neike_xt` 与 `neike_xt_a2` 的 `questions.json` 恢复 `indent=1` 格式化；删除重复的迁移文件 `migrations/20261231_055208_add_ai_credits.sql`（保留内容等价的 `20261231_120000_ai_credits.sql`）；后台模型池输入框 placeholder 提示留空恢复默认。版本号按要求继续保持 `4.0.0`。
 ### 安全与仓库卫生修复
 - 清理误入库的 59 个 `.websearch/` 搜索缓存文件，并把 `.websearch/` 加入 `.gitignore`。
 - 抽出共用端点校验 `_validate_endpoint()`：后台公共 AI 端点与自备 API 中转共用 DNS 解析（`socket.getaddrinfo`）后的内网/回环/链路本地（含云元数据）地址拦截。
