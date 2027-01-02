@@ -142,16 +142,47 @@ def user_public(row):
     }
 
 
-# ---------------- 登录失败限速（进程内） ----------------
+# ---------------- 登录失败限速（数据库优先，进程内兜底） ----------------
 _LOGIN_FAILS = {}
+_SESSION_PRUNE_MUTEX = threading.Lock()
+_LAST_SESSION_PRUNE = 0.0
+SESSION_PRUNE_INTERVAL = 3600
+
+
+def maybe_prune_sessions(store, force=False):
+    """周期性清理过期 sessions（启动及节流请求触发），避免表无限增长。"""
+    global _LAST_SESSION_PRUNE
+    if store is None:
+        return
+    now = time.time()
+    with _SESSION_PRUNE_MUTEX:
+        if not force and _LAST_SESSION_PRUNE and (now - _LAST_SESSION_PRUNE) < SESSION_PRUNE_INTERVAL:
+            return
+        _LAST_SESSION_PRUNE = now
+    try:
+        store.delete_expired_sessions(int(now))
+    except Exception:
+        pass
 
 
 def _login_key(ip, username):
     return "%s|%s" % (str(ip or "")[:64], str(username or "")[:32])
 
 
-def login_locked_for(key):
+def login_locked_for(key, store=None):
     """返回剩余锁定秒数；0 表示未锁定。"""
+    now = int(time.time())
+    if store is not None:
+        try:
+            rec = store.get_login_fail(key)
+            lock_until = int((rec or {}).get("lock_until") or 0)
+            if lock_until > now:
+                return lock_until - now
+            if rec and lock_until:
+                store.clear_login_fail(key)
+            return 0
+        except Exception:
+            pass
     with _LOGIN_MUTEX:
         rec = _LOGIN_FAILS.get(key)
         if not rec or not rec.get("lock_until"):
@@ -163,24 +194,36 @@ def login_locked_for(key):
         return left
 
 
-def login_fail(key):
-    now = time.time()
+def login_fail(key, store=None):
+    now = int(time.time())
+    if store is not None:
+        try:
+            store.record_login_fail(key, now, LOGIN_WINDOW, LOGIN_MAX_FAILS, LOGIN_LOCK)
+            return
+        except Exception:
+            pass
+    now_f = time.time()
     with _LOGIN_MUTEX:
         if len(_LOGIN_FAILS) > LOGIN_TRACK_MAX:
-            for k in [k for k, v in _LOGIN_FAILS.items() if not v.get("lock_until") or v["lock_until"] <= now]:
+            for k in [k for k, v in _LOGIN_FAILS.items() if not v.get("lock_until") or v["lock_until"] <= now_f]:
                 _LOGIN_FAILS.pop(k, None)
         rec = _LOGIN_FAILS.get(key)
-        if not rec or now - rec.get("first", 0) > LOGIN_WINDOW:
-            rec = {"count": 0, "first": now, "lock_until": 0}
+        if not rec or now_f - rec.get("first", 0) > LOGIN_WINDOW:
+            rec = {"count": 0, "first": now_f, "lock_until": 0}
         rec["count"] = int(rec.get("count") or 0) + 1
         if rec["count"] >= LOGIN_MAX_FAILS:
-            rec["lock_until"] = now + LOGIN_LOCK
+            rec["lock_until"] = now_f + LOGIN_LOCK
             rec["count"] = 0
-            rec["first"] = now
+            rec["first"] = now_f
         _LOGIN_FAILS[key] = rec
 
 
-def login_clear(key):
+def login_clear(key, store=None):
+    if store is not None:
+        try:
+            store.clear_login_fail(key)
+        except Exception:
+            pass
     with _LOGIN_MUTEX:
         _LOGIN_FAILS.pop(key, None)
 
@@ -551,8 +594,14 @@ def ai_own_target(endpoint, key, model, temperature=None):
     return {"endpoint": endpoint, "key": key, "model": model, "temperature": temp_out}
 
 
-def ai_usage_info(username, daily_limit):
+def ai_usage_info(username, daily_limit, store=None):
     day = datetime.now(TZ).date().isoformat()
+    if store is not None:
+        try:
+            used = max(0, int(store.get_ai_daily_usage(day, username) or 0))
+            return {"day": day, "used": used, "dailyLimit": daily_limit, "left": max(0, daily_limit - used)}
+        except Exception:
+            pass
     with _AI_MUTEX:
         # 清理非当日记录，防止内存无界增长
         stale = [k for k in _AI_USAGE.keys() if k[0] != day]
@@ -562,7 +611,13 @@ def ai_usage_info(username, daily_limit):
     return {"day": day, "used": used, "dailyLimit": daily_limit, "left": max(0, daily_limit - used)}
 
 
-def ai_usage_refund(username, day):
+def ai_usage_refund(username, day, store=None):
+    if store is not None:
+        try:
+            store.refund_ai_daily_usage(day, username)
+            return
+        except Exception:
+            pass
     with _AI_MUTEX:
         key = (day, username)
         used = int(_AI_USAGE.get(key) or 0)
@@ -631,16 +686,28 @@ def ai_usage_consume(username, daily_limit, store=None):
     返回 (类型, 剩余免费次数, 剩余兑换次数)：类型 "daily" / "bonus" / ""（都用完）。
     """
     day = datetime.now(TZ).date().isoformat()
-    with _AI_MUTEX:
-        key = (day, username)
-        used = int(_AI_USAGE.get(key) or 0)
-        if used < daily_limit:
-            _AI_USAGE[key] = used + 1
-            kind = "daily"
-        else:
+    kind = ""
+    used_after = 0
+    if store is not None:
+        try:
+            ok_daily, used_after = store.consume_ai_daily_usage(day, username, daily_limit)
+            if ok_daily:
+                kind = "daily"
+                return kind, max(0, daily_limit - used_after), ai_credits_balance(store, username)
+            kind = "__db_exhausted__"
+        except Exception:
             kind = ""
-    if kind:
-        return kind, max(0, daily_limit - used - 1), (ai_credits_balance(store, username) if store else 0)
+    if kind == "":
+        with _AI_MUTEX:
+            key = (day, username)
+            used = int(_AI_USAGE.get(key) or 0)
+            if used < daily_limit:
+                _AI_USAGE[key] = used + 1
+                kind = "daily"
+                used_after = used + 1
+        if kind == "daily":
+            return kind, max(0, daily_limit - used_after), (ai_credits_balance(store, username) if store else 0)
+    kind = "" 
     if store is None:
         return "", 0, 0
     if ai_credits_balance(store, username) <= 0:
@@ -672,7 +739,7 @@ def ai_usage_refund_kind(username, kind, store=None):
                 _AI_BONUS[username] = max(0, int(_AI_BONUS.get(username) or 0) + 1)
         return
     if kind == "daily":
-        ai_usage_refund(username, datetime.now(TZ).date().isoformat())
+        ai_usage_refund(username, datetime.now(TZ).date().isoformat(), store=store)
 
 
 # ---------------- AI 中转：不跟随重定向 ----------------
@@ -855,6 +922,18 @@ CREATE TABLE IF NOT EXISTS app_settings(
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL DEFAULT '',
   updated_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS login_fails(
+  key_id TEXT PRIMARY KEY,
+  fail_count INTEGER NOT NULL DEFAULT 0,
+  first_at INTEGER NOT NULL,
+  lock_until INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS ai_daily_usage(
+  day_key TEXT NOT NULL,
+  username TEXT NOT NULL,
+  used INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day_key, username)
 );
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(kind, username);
 """
@@ -1087,6 +1166,70 @@ class SQLiteStore:
 
     def delete_user_sessions(self, kind, username):
         self._run("DELETE FROM sessions WHERE kind=? AND username=?", (kind, username))
+
+    def get_login_fail(self, key):
+        return self._one("SELECT * FROM login_fails WHERE key_id=?", (key,))
+
+    def record_login_fail(self, key, now_ts, window_s, max_fails, lock_s):
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            r = conn.execute("SELECT fail_count, first_at, lock_until FROM login_fails WHERE key_id=?", (key,)).fetchone()
+            if not r or (now_ts - int(r["first_at"])) > window_s:
+                cnt, first_at, lock_until = 0, now_ts, 0
+            else:
+                cnt, first_at, lock_until = int(r["fail_count"]), int(r["first_at"]), int(r["lock_until"])
+            cnt += 1
+            if cnt >= max_fails:
+                lock_until = now_ts + lock_s
+                cnt = 0
+                first_at = now_ts
+            conn.execute(
+                "INSERT INTO login_fails(key_id, fail_count, first_at, lock_until) VALUES (?,?,?,?) "
+                "ON CONFLICT(key_id) DO UPDATE SET fail_count=excluded.fail_count, first_at=excluded.first_at, lock_until=excluded.lock_until",
+                (key, cnt, first_at, lock_until),
+            )
+            conn.commit()
+        finally:
+            conn.close()
+
+    def clear_login_fail(self, key):
+        self._run("DELETE FROM login_fails WHERE key_id=?", (key,))
+
+    def get_ai_daily_usage(self, day_key, username):
+        r = self._one("SELECT used FROM ai_daily_usage WHERE day_key=? AND username=?", (day_key, username))
+        return int(r["used"]) if r else 0
+
+    def consume_ai_daily_usage(self, day_key, username, daily_limit):
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            r = conn.execute("SELECT used FROM ai_daily_usage WHERE day_key=? AND username=?", (day_key, username)).fetchone()
+            used = int(r["used"]) if r else 0
+            if used >= daily_limit:
+                conn.rollback()
+                return False, used
+            used += 1
+            conn.execute(
+                "INSERT INTO ai_daily_usage(day_key, username, used) VALUES (?,?,?) "
+                "ON CONFLICT(day_key, username) DO UPDATE SET used=excluded.used",
+                (day_key, username, used),
+            )
+            conn.commit()
+            return True, used
+        finally:
+            conn.close()
+
+    def refund_ai_daily_usage(self, day_key, username):
+        conn = self._conn()
+        try:
+            conn.execute(
+                "UPDATE ai_daily_usage SET used=MAX(0, used-1) WHERE day_key=? AND username=?",
+                (day_key, username),
+            )
+            conn.commit()
+        finally:
+            conn.close()
 
     def get_state(self, owner_id):
         return self._one("SELECT * FROM quiz_state WHERE owner_id=?", (owner_id,))
@@ -1421,6 +1564,51 @@ class SupabaseStore:
 
     def delete_expired_sessions(self, now_ts):
         self._delete("sessions", {"expires_at": "lte.%d" % int(now_ts)})
+
+    def get_login_fail(self, key):
+        rows = self._select_fresh("login_fails", {"key_id": "eq." + key, "limit": "1"})
+        return rows[0] if rows else None
+
+    def record_login_fail(self, key, now_ts, window_s, max_fails, lock_s):
+        r = self.get_login_fail(key)
+        if not r or (now_ts - int(r.get("first_at") or 0)) > window_s:
+            cnt, first_at, lock_until = 0, now_ts, 0
+        else:
+            cnt = int(r.get("fail_count") or 0)
+            first_at = int(r.get("first_at") or now_ts)
+            lock_until = int(r.get("lock_until") or 0)
+        cnt += 1
+        if cnt >= max_fails:
+            lock_until = now_ts + lock_s
+            cnt = 0
+            first_at = now_ts
+        self._req("POST", "login_fails", params={"on_conflict": "key_id"},
+                  body=[{"key_id": key, "fail_count": cnt, "first_at": first_at, "lock_until": lock_until}],
+                  prefer="resolution=merge-duplicates,return=minimal")
+
+    def clear_login_fail(self, key):
+        self._delete("login_fails", {"key_id": "eq." + key})
+
+    def get_ai_daily_usage(self, day_key, username):
+        rows = self._select_fresh("ai_daily_usage", {"day_key": "eq." + day_key, "username": "eq." + username, "limit": "1"})
+        return int((rows[0] or {}).get("used") or 0) if rows else 0
+
+    def consume_ai_daily_usage(self, day_key, username, daily_limit):
+        used = self.get_ai_daily_usage(day_key, username)
+        if used >= daily_limit:
+            return False, used
+        next_used = used + 1
+        self._req("POST", "ai_daily_usage", params={"on_conflict": "day_key,username"},
+                  body=[{"day_key": day_key, "username": username, "used": next_used}],
+                  prefer="resolution=merge-duplicates,return=minimal")
+        return True, next_used
+
+    def refund_ai_daily_usage(self, day_key, username):
+        used = self.get_ai_daily_usage(day_key, username)
+        if used > 0:
+            self._req("POST", "ai_daily_usage", params={"on_conflict": "day_key,username"},
+                      body=[{"day_key": day_key, "username": username, "used": used - 1}],
+                      prefer="resolution=merge-duplicates,return=minimal")
 
     def delete_user_other_sessions(self, username, keep_hash, kind="user"):
         self._delete("sessions", {"kind": "eq." + kind, "username": "eq." + username, "token_hash": "neq." + keep_hash})
@@ -1861,6 +2049,12 @@ class AppHandler(SimpleHTTPRequestHandler):
         if not PREVIEW_MODE:
             # 预览环境跳过：跨域 iframe 会被任何 X-Frame-Options 拦掉（见 PREVIEW_MODE 注释）
             self.send_header("X-Frame-Options", "DENY")
+        fa = "frame-ancestors 'self' https://meoo.com https://*.meoo.com" if PREVIEW_MODE else "frame-ancestors 'none'"
+        csp = ("default-src 'self'; script-src 'self' 'unsafe-inline'; "
+               "style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; "
+               "connect-src 'self' https:; object-src 'none'; base-uri 'self'; "
+               "form-action 'self'; " + fa)
+        self.send_header("Content-Security-Policy", csp)
         self.send_header("Referrer-Policy", "same-origin")
         super().end_headers()
 
@@ -1952,6 +2146,7 @@ class AppHandler(SimpleHTTPRequestHandler):
 
     def route(self, method, path):
         store = self.store
+        maybe_prune_sessions(store)
         query = urllib.parse.parse_qs(urlparse(self.path).query)
         if method == "GET" and path == "/api/health":
             return {"ok": True, "time": now_iso(), "store": store.name}
@@ -1975,7 +2170,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                         "used": 0, "left": 0, "bonus": bonus, "totalLeft": bonus,
                         "missing": missing}
             user = self.require_user()
-            info = ai_usage_info(user["username"], cfg["daily_limit"])
+            info = ai_usage_info(user["username"], cfg["daily_limit"], store=store)
             bonus = ai_credits_balance(store, user["username"])
             return {"ok": True, "enabled": True, "dailyLimit": info["dailyLimit"],
                     "used": info["used"], "left": info["left"],
@@ -2008,7 +2203,7 @@ class AppHandler(SimpleHTTPRequestHandler):
                 # 额度预检：必须在发上游请求之前。扣额度放在「连上上游之后」是为了
                 # 避免连接超时白扣次数，但那样超额账号仍能先把请求打到付费上游、
                 # 等连上才被 429，钱照花。这里先挡一道，真正消耗额度的仍是后面那次原子扣减。
-                info = ai_usage_info(user["username"], cfg["daily_limit"])
+                info = ai_usage_info(user["username"], cfg["daily_limit"], store=store)
                 bonus_left = ai_credits_balance(store, user["username"])
                 if info["left"] <= 0 and bonus_left <= 0:
                     print("[ai.relay] 公共额度已用完 user=%s used=%s/%s bonus=%s，未发起上游请求"
@@ -2148,18 +2343,18 @@ class AppHandler(SimpleHTTPRequestHandler):
             if not username or not password:
                 raise ApiError(400, "请输入账号和密码")
             key = _login_key(self.client_ip(), "u:" + username)
-            left = login_locked_for(key)
+            left = login_locked_for(key, store=store)
             if left:
                 raise ApiError(429, "尝试次数过多，请 %d 分钟后再试" % max(1, left // 60))
             t_lookup = time.time()
             row = store.find_user(username)
             if not row or not verify_password(password, row.get("password_hash") or ""):
                 print("[user.login] 失败（账号不存在或密码错误）查库耗时 %.2fs" % (time.time() - t_lookup))
-                login_fail(key)
+                login_fail(key, store=store)
                 raise ApiError(401, "账号或密码不正确")
             if username in disabled_usernames(store):
                 raise ApiError(403, "账号已停用，请联系管理员")
-            login_clear(key)
+            login_clear(key, store=store)
             store.update_user_login(username, now_iso())
             store.delete_expired_sessions(int(time.time()))
             token = self.create_session("user", username)
@@ -2274,15 +2469,15 @@ class AppHandler(SimpleHTTPRequestHandler):
             if not username or not password:
                 raise ApiError(400, "请输入账号和密码")
             key = _login_key(self.client_ip(), "a:" + username)
-            left = login_locked_for(key)
+            left = login_locked_for(key, store=store)
             if left:
                 raise ApiError(429, "失败次数过多，已锁定 %d 分钟" % max(1, left // 60))
             row = store.find_admin(username)
             if not row or not verify_password(password, row.get("password_hash") or ""):
-                login_fail(key)
+                login_fail(key, store=store)
                 store.audit(username or "-", "admin.login.fail", "", mask_ip(self.client_ip()), "密码错误或账号不存在")
                 raise ApiError(401, "管理员账号或密码不正确")
-            login_clear(key)
+            login_clear(key, store=store)
             store.delete_expired_sessions(int(time.time()))
             token = self.create_session("admin", username)
             self.set_cookie(COOKIE_ADMIN, token, SESSION_SECONDS)
@@ -2639,6 +2834,7 @@ def main():
         _miss = [k for k in ("ENDPOINT", "KEY", "MODEL") if not _ai[k.lower()]]
         print("AI 公共通道：未开启，缺少 %s（环境变量 ZYWKX_AI_ENDPOINT/KEY/MODEL 或 secrets/ai.env）；"
               "学生端将不显示「AI 增强解析」按钮" % " / ".join(_miss), file=sys.stderr)
+    maybe_prune_sessions(store, force=True)
     server = ThreadingHTTPServer((args.host, args.port), AppHandler)
     server.store = store
     server.site_dir = site_dir

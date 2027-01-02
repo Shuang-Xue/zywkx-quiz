@@ -40,7 +40,8 @@ if re.search(r"</?(script|style|iframe|object|embed)\b", json.dumps(NOTICE, ensu
 
 
 def esc_html(s):
-    return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+    return (s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+             .replace('"', "&quot;").replace("'", "&#39;"))
 
 
 def load_explain(xdir):

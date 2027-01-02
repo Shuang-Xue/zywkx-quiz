@@ -1,7 +1,7 @@
 /* ---------- utils ---------- */
 function esc(s){
-  return String(s).replace(/[&<>"]/g, function(c){
-    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c];
+  return String(s).replace(/[&<>"']/g, function(c){
+    return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];
   });
 }
 function shuffle(a){
@@ -73,9 +73,16 @@ function load(){
     return s;
   }catch(e){ return null; }
 }
+var _localWarned = false;
 function persistLocal(){
   if(st.activeBank && st.banks) st.banks[st.activeBank] = snapshotBank();
-  try{ localStorage.setItem(KEY, JSON.stringify(serializeState())); }catch(e){}
+  try{ localStorage.setItem(KEY, JSON.stringify(serializeState())); }
+  catch(e){
+    if(!_localWarned){
+      _localWarned = true;
+      toast("本地存储不可用，请登录以云端保存进度");
+    }
+  }
 }
 function save(){
   st.updatedAt = Date.now();
@@ -459,6 +466,7 @@ function pick(idx){
   clearAutoNext();
   if(st.revealed || st.cur == null) return;
   var q = byId.get(st.cur);
+  if(!q || !q.options) return;
   if(idx < 0 || idx >= q.options.length) return;
   if(qMulti(q)){
     // 多选：点击切换勾选，不做即时判分（极速模式对多选不生效，需手动提交）
@@ -477,6 +485,7 @@ function pick(idx){
 function submit(){
   if(st.cur == null || st.revealed || st.picked == null) return;
   var q = byId.get(st.cur);
+  if(!q) return;
   if(qMulti(q) && pickedArr(st.picked).length < 2){
     try{ console.log("[multi] 少于 2 项拦截多选提交 id=" + st.cur + " n=" + pickedArr(st.picked).length); }catch(e){}
     toast("多选题请至少选择 2 项再提交");
@@ -503,7 +512,7 @@ function submit(){
   save(); render();
   if(syncState === "error") requestSync(true);   // 上次同步失败：每次提交都再试一次
   if(ok) fireCombo(st.combo);
-  if(ok && st.review) toast("答对了，已移出错题本");
+  if(ok && st.review && (st.review.kind || "wrong") === "wrong") toast("答对了，已移出错题本");
   maybeShowSponsor();   // 本日答题超过 100 题：弹一次赞助开发者弹窗
   // 极速模式 + 答对自动下一题：答对才自动跳，答错与「不会」仍停留看解析
   if(ok && st.settings && st.settings.instant && st.settings.autoNext){

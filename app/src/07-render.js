@@ -24,7 +24,8 @@ function syncCapsule(){
   if(!cap) return;
   var wrap = cap.parentNode;
   var opts = wrap ? wrap.querySelectorAll(".opt") : [];
-  var idx = (st.picked != null) ? st.picked : -1;
+  if(Array.isArray(st.picked)){ cap.hidden = true; capPicked = null; return; }
+  var idx = (typeof st.picked === "number") ? st.picked : -1;
   if(idx < 0 || !opts[idx] || !wrap){ cap.hidden = true; capPicked = null; return; }
   var row = opts[idx];
   var y = row.offsetTop, h = row.offsetHeight;
