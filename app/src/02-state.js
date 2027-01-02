@@ -124,7 +124,7 @@ function dueMistakes(){
 /* ---------- 考试倒计时（v3.9.0：按题库各配一个考试日）---------- */
 /* 默认值来自题库自身的考试安排：外科学 1/4、两套内科学 1/6。settings.examDates 里
    有值时按日期输入框的值为准，留空表示该库不显示倒计时。 */
-var EXAM_DATE_DEFAULT = { waike: "2027-01-04", waike_xt: "2027-01-04", waike_xt_m: "2027-01-04",
+var EXAM_DATE_DEFAULT = { waike: "2027-01-04", waike_xt: "2027-01-04", waike_xt_m: "2027-01-04", waike_new: "2027-01-04",
                           neike_xt: "2027-01-06", neike_xt_a2: "2027-01-06" };
 function baseBankId(bankId){
   return String(bankId || st.activeBank || "").split("@")[0];   // 分库虚拟 id 归到父库
@@ -273,7 +273,7 @@ var histBack = [];      // 已离开题目的快照（含当时的作答状态�
 var histFwd = [];       // 「上一题」回退后留下的快照，供「回到最新」回放
 function snapNow(){
   if(!st || st.cur == null) return null;
-  return { id: st.cur, picked: st.picked, pickedPad: st.pickedPad, revealed: st.revealed, passed: st.passed };
+  return { id: st.cur, picked: st.picked, revealed: st.revealed, passed: st.passed };
 }
 function trimHist(){
   while(histBack.length > HIST_MAX) histBack.shift();
@@ -293,13 +293,12 @@ function applySnap(sn){
   clearAutoNext();
   st.cur = sn.id;
   st.picked = (typeof sn.picked === "number" || Array.isArray(sn.picked)) ? sn.picked : null;
-  st.pickedPad = (Array.isArray(st.picked) && typeof sn.pickedPad === "number") ? sn.pickedPad : null;
   st.revealed = !!sn.revealed;
   st.passed = !!sn.passed;
   padSel = 0;
   // 回看只是看历史快照、没有新进度：只写本机，别触发无意义的云端 PUT
   try{ persistLocal(); }catch(e){}
-  try{ console.log("[hist] 回看快照 id=" + sn.id + " revealed=" + !!sn.revealed + " pickedPad=" + st.pickedPad); }catch(e){}
+  try{ console.log("[hist] 回看快照 id=" + sn.id + " revealed=" + !!sn.revealed); }catch(e){}
   render();
   if(padRAF) padHighlight();
 }
@@ -477,11 +476,6 @@ function pick(idx){
 function submit(){
   if(st.cur == null || st.revealed || st.picked == null) return;
   var q = byId.get(st.cur);
-  if(qMulti(q) && pickedArr(st.picked).length < 2){
-    try{ console.log("[multi] 少于 2 项拦截多选提交 id=" + st.cur + " n=" + pickedArr(st.picked).length); }catch(e){}
-    toast("多选题请至少选择 2 项再提交");
-    return;
-  }
   var ok = ansEq(q, st.picked);
   st.revealed = true;
   markActive();

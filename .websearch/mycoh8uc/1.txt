@@ -1,0 +1,138 @@
+# WebSearch 完整正文
+# query: "最可能的管型是" "红细胞管型" 血尿 水肿
+# index: 2
+
+[99健康网首页](http://www.99.com.cn/) [医院查询](http://yyk.99.com.cn/) [医院专题](http://yiyuan.99.com.cn/) [网站导航](http://www.99.com.cn/sitemap.html)
+
+[科普视频](//www.99.com.cn/shipin/) [科普音频](//www.99.com.cn/yinpin/) [科普文章](//www.99.com.cn/wenzhang/) [健康问答](//www.99.com.cn/wenda/) [权威医生](//www.99.com.cn/yisheng/) [疾病查询](//jbk.99.com.cn/) [找医生](//ysk.99.com.cn/) [找科室](//ksk.99.com.cn/) [中医](//zyk.99.com.cn/) [女性](//nv.99.com.cn/) [育儿](//ye.99.com.cn/) [新闻](//news.99.com.cn/) [减肥](//jf.99.com.cn/) [妇科](//fk.99.com.cn/) [男科](//nk.99.com.cn) [百科](//www.99.com.cn/baike/) [自测](//zc.99.com.cn/) [工具](//www.99.com.cn/tool/) 更多
+
+科室
+
+- [男科](https://nk.99.com.cn/)
+- [妇科](https://fk.99.com.cn/)
+- [儿科](https://www.99.com.cn/erke/)
+- [内科](https://www.99.com.cn/neike/)
+- [呼吸内科](https://www.99.com.cn/huxi/)
+- [外科](https://www.99.com.cn/waike/)
+- [五官科](https://www.99.com.cn/wuguanke/)
+- [口腔科](https://www.99.com.cn/kouqiang/)
+- [耳鼻喉](https://www.99.com.cn/erbihou/)
+- [眼科](https://www.99.com.cn/yanke/)
+- [心血管](https://www.99.com.cn/xxg/)
+- [过敏科](https://www.99.com.cn/guomin/)
+- [骨科](https://www.99.com.cn/guke/)
+- [精神科](https://www.99.com.cn/jingshen/)
+- [神经科](https://www.99.com.cn/shenjing/)
+- [肛肠科](https://www.99.com.cn/gangchang/)
+- [肿瘤科](https://www.99.com.cn/zhongliu/)
+- [不孕不育](https://www.99.com.cn/byby/)
+- [皮肤科](https://www.99.com.cn/pifu/)
+- [肝病](https://www.99.com.cn/ganbing/)
+- [乙肝](https://www.99.com.cn/hbv/)
+- [肾病](https://www.99.com.cn/shenbing/)
+- [胃病](https://www.99.com.cn/weibing/)
+- [性病科](https://www.99.com.cn/xingbing/)
+- [艾滋病](https://www.99.com.cn/azb/)
+- [糖尿病](https://www.99.com.cn/tnb/)
+- [体检科](https://tj.99.com.cn/)
+
+生活
+
+- [男性](https://nan.99.com.cn/)
+- [女性](https://nv.99.com.cn/)
+- [老人](https://www.99.com.cn/laoren/)
+- [育儿](https://ye.99.com.cn/)
+- [新闻](https://news.99.com.cn/)
+- [美容](https://mr.99.com.cn/)
+- [整形](https://zx.99.com.cn/)
+- [减肥](https://jf.99.com.cn/)
+- [健身](https://js.99.com.cn/)
+- [心理](https://xl.99.com.cn/)
+- [饮食](https://ys.99.com.cn/)
+- [保健](https://bj.99.com.cn/)
+- [中医](https://zyk.99.com.cn/)
+- [急救](https://www.99.com.cn/jijiu/)
+- [药品](https://www.99.com.cn/yaopin/)
+
+资源库
+
+- [医院库](https://yyk.99.com.cn/)
+- [医生库](https://ysk.99.com.cn/)
+- [科室库](https://ksk.99.com.cn/)
+- [问答库](https://ask.99.com.cn/)
+- [药企库](https://yqk.99.com.cn/)
+- [药品库](https://ypk.99.com.cn/)
+- [疾病库](https://jbk.99.com.cn/)
+- [整形库](https://zxk.99.com.cn/)
+- [医药招商](https://yyzs.99.com.cn/)
+- [就诊指南](https://jz.99.com.cn/)
+- [医院专题](https://yiyuan.99.com.cn/)
+
+疾病
+
+- [白癜风](https://www.99.com.cn/pifu/bdf/)
+- [高血压](https://www.99.com.cn/xxg/gxy/)
+- [湿疹](https://jbk.99.com.cn/shizhen/)
+- [痛经](https://jbk.99.com.cn/tongjing/)
+- [牙痛](https://jbk.99.com.cn/yatong/)
+- [早泄](https://jbk.99.com.cn/zaoxie/)
+- [手足口病](https://jbk.99.com.cn/szkb/)
+- [月经不调](https://jbk.99.com.cn/yjbt/)
+- [哮喘](https://jbk.99.com.cn/xiaochuan/)
+- [乙肝](https://jbk.99.com.cn/hbv/)
+- [糖尿病](https://www.99.com.cn/tnb/)
+- [人流](https://jbk.99.com.cn/renliu/)
+- [颈椎病](https://jbk.99.com.cn/jingzhuibing/)
+
+其他
+
+- [健康百科](https://www.99.com.cn/baike/)
+- [健康自测](https://zc.99.com.cn/)
+- [健康资讯](https://jkzx.99.com.cn/)
+- [健康专题](https://www.99.com.cn/special/)
+- [健康文档](https://doc.99.com.cn/)
+- [热心医生](https://www.rxys.com/)
+
+[![](/images/logo.png)](/)
+
+[按部位](/buwei/) ▪ [按科室](/keshi/) ▪ [按拼音](/pinyin/)
+
+疾病
+
+[免费咨询](https://ssp.99.com.cn/api/wh/act.htm?id=7&sector_id=53)
+
+**管型尿**
+
+症状名称： 管型尿
+
+症状部位：腰部
+
+相关科室： [内科](/zz/ks-neike.html) [外科](/zz/ks-waike.html) [泌尿外科](/zz/ks-miniaowaike.html)
+
+相关疾病： 暂无信息
+
+[免费咨询](https://ssp.99.com.cn/api/wh/act.htm?id=7&sector_id=53)
+
+[概述](/zz/0ef6.html) [病因](/zz/bingyin/0ef6.html) [检查](/zz/jiancha/0ef6.html) [诊断](/zz/zhenduan/0ef6.html) [鉴别](/zz/jianbie/0ef6.html) [预防](/zz/yufang/0ef6.html) [找医院](//yyk.99.com.cn) [问医生](//rxys.com)
+
+## 管型尿容易与哪些症状混淆？
+
+在某些情况下细胞或颗粒易堆积在一起，类似管型状。其特点是长度较短，宽窄不一，边缘不整齐，须注意鉴别。
+
+(1)红细胞管型(red cell cast)：管型中以红细胞为主体，外观略带黄褐色，可见到完整清晰、形态正常或异常的红细胞个体，易于识别。但有时红细胞常互相粘连而无明显的界限，有时甚至残缺不全，在管型边缘可见形态完整的红细胞;有时因溶血仅可见到红细胞淡影或破碎的红细胞。若管型长时间滞留于肾小管内，管型中的红细胞可破碎成颗粒样，形成颗粒管型，也可因溶血或均质化形成血液管型和血红蛋白管型。
+
+S染色：管型基质被染为淡蓝色，管型内红细胞被染为淡红至红色;SM染色：管型基质被染为淡红色，管型内红细胞被染为红至紫色。
+
+(2)白细胞管型(white cell cast)：管型内容物以白细胞为主，有时含有退化变性坏死的白细胞(或脓细胞)，一般多为中性粒细胞。管型内的白细胞多为圆形，有时成团，相互重合;管型内白细胞有时会因破坏呈残破状。在普通光镜下，非染色标本有时易与肾小管上皮细胞混淆，给鉴别带来困难。可用加稀酸的方法来显示细胞核，中性粒细胞多为分叶核，而肾小管上皮细胞一般为一个大的圆核;经过氧化物酶染色，中性粒细胞呈阳性反应，肾小管上皮细胞呈阴性反应。用染色法能更加地仔细观察细胞核及胞质形态和特点，较容易鉴别。白细胞管型在肾脏中滞留时间过长也会崩解破坏，形成粗颗粒管型、细颗粒管型，均质化后可变为蜡样管型。
+
+S染色：管型基质被染呈淡蓝色，管型内中性粒细胞核呈分叶状，淋巴细胞为单个核，染深蓝色，白细胞胞质染淡红-红色;SM染色：管型基质染淡红色，管型内白细胞胞质呈无色-淡蓝色，核染紫色-蓝色。
+
+(3)肾小管上皮细胞管型(renal epithelial cast)：也称肾上皮细胞管型。因管型形成于肾小管内，所以被包容的上皮细胞就是脱落于肾小管壁的肾小管上皮细胞。其可分为两大类：一类是由脱落的肾小管上皮细胞与T-H蛋白组成，成片上皮细胞与基底膜分离，脱落的肾小管上皮细胞粘在一起;另一类为急性肾小管坏死时，胞体较大，形成多变，典型的上皮细胞呈瓦片状排列，充满管型，细胞大小不等，核形模糊，有时呈浅黄色。此管型常难与白细胞管型区别，但管型内肾小管上皮细胞比白细胞略大，可呈多边形，形态变化比白细胞复杂，含有一个较大的细胞核，可用加酸法呈现细胞核。酯酶染色呈阳性，过氧化物酶染色呈阴性，借此可与白细胞管型鉴别。
+
+(4)复合细胞管型：若管型中同时包容有两种以上的细胞时，可称为复合细胞管型，各种细胞间相互重叠交错，边缘界限模糊，特别是在未染色、普通光镜条件下，无法准确鉴别，可统称为细胞管型。
+
+尿中颗粒管型增多，常提示肾脏实质受损害。慢性肾功能衰竭患者，尿中发现宽大而长的颗粒管型，采用中西医结合微化中药渗透治疗预后较好。
+
+各种管型的临床意义如下：
+
+(1)细胞管型：①红细胞管型属病理性，表明血尿的来源在肾小管或肾小球，常见于急性肾小球肾炎、急性肾

@@ -1,6 +1,5 @@
 # WorkBuddy 项目数据与缓存，不纳入版本管理
 .workbuddy/
-.websearch/
 *.genie
 
 # 临时文件

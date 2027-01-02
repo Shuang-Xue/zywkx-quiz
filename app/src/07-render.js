@@ -206,7 +206,7 @@ function questionHTML(){
     actions += backBtn;
     if(_isMulti){
       actions += '<div class="fastline">多选题：点选项切换勾选，选齐全部正确项后按「提交作答」（至少选 2 项）</div>';
-      actions += '<button class="btn primary" id="btnSubmit"' + (pickedArr(st.picked).length < 2 ? " disabled" : "") + '>提交作答<span class="kbd">Enter</span></button>';
+      actions += '<button class="btn primary" id="btnSubmit"' + (st.picked == null ? " disabled" : "") + '>提交作答<span class="kbd">Enter</span></button>';
     }else if(fast){
       actions += '<div class="fastline">极速模式：点选项立即判分，无需再按提交'
                + ((st.settings && st.settings.autoNext) ? '；答对后自动进入下一题' : '')
