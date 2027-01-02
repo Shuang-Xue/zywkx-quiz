@@ -707,6 +707,17 @@ function runSelfTest(){
     ok(st.revealed && !st.mistakes[_mq.id], "多选选全（A、C）判对");
     st.revealed = false; st.picked = [0];
     ok(!ansEq(_mq, st.picked), "多选漏选算错");
+    render();
+    ok(document.getElementById("btnSubmit") && document.getElementById("btnSubmit").disabled, "多选只选 1 项提交按钮禁用");
+    submit();
+    ok(!st.revealed, "多选只选 1 项 submit() 直接拦截不判错");
+    st.pickedPad = 0;
+    var _snapM = snapNow();
+    st.picked = [0, 2]; st.pickedPad = 2;
+    applySnap(_snapM);
+    ok(st.pickedPad === 0 && Array.isArray(st.picked) && st.picked.length === 1, "回看快照恢复多选胶囊下标 pickedPad");
+    st.picked = [0, 2]; render();
+    ok(document.getElementById("btnSubmit") && !document.getElementById("btnSubmit").disabled, "多选选满 2 项提交按钮可用");
     ok(ansEq(_ms, 1) && !ansEq(_ms, [1, 0]), "单选判分口径不变");
     // 恢复自检用的假题库上下文，后面的分组仍然基于 _fake 三题
     st = freshState();

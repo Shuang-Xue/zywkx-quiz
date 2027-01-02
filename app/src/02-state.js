@@ -273,7 +273,7 @@ var histBack = [];      // 已离开题目的快照（含当时的作答状态�
 var histFwd = [];       // 「上一题」回退后留下的快照，供「回到最新」回放
 function snapNow(){
   if(!st || st.cur == null) return null;
-  return { id: st.cur, picked: st.picked, revealed: st.revealed, passed: st.passed };
+  return { id: st.cur, picked: st.picked, pickedPad: st.pickedPad, revealed: st.revealed, passed: st.passed };
 }
 function trimHist(){
   while(histBack.length > HIST_MAX) histBack.shift();
@@ -293,12 +293,13 @@ function applySnap(sn){
   clearAutoNext();
   st.cur = sn.id;
   st.picked = (typeof sn.picked === "number" || Array.isArray(sn.picked)) ? sn.picked : null;
+  st.pickedPad = (Array.isArray(st.picked) && typeof sn.pickedPad === "number") ? sn.pickedPad : null;
   st.revealed = !!sn.revealed;
   st.passed = !!sn.passed;
   padSel = 0;
   // 回看只是看历史快照、没有新进度：只写本机，别触发无意义的云端 PUT
   try{ persistLocal(); }catch(e){}
-  try{ console.log("[hist] 回看快照 id=" + sn.id + " revealed=" + !!sn.revealed); }catch(e){}
+  try{ console.log("[hist] 回看快照 id=" + sn.id + " revealed=" + !!sn.revealed + " pickedPad=" + st.pickedPad); }catch(e){}
   render();
   if(padRAF) padHighlight();
 }
@@ -476,6 +477,11 @@ function pick(idx){
 function submit(){
   if(st.cur == null || st.revealed || st.picked == null) return;
   var q = byId.get(st.cur);
+  if(qMulti(q) && pickedArr(st.picked).length < 2){
+    try{ console.log("[multi] 少于 2 项拦截多选提交 id=" + st.cur + " n=" + pickedArr(st.picked).length); }catch(e){}
+    toast("多选题请至少选择 2 项再提交");
+    return;
+  }
   var ok = ansEq(q, st.picked);
   st.revealed = true;
   markActive();

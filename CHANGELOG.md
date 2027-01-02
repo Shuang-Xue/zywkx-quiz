@@ -6,6 +6,15 @@
 
 ## 未发布（静默开发中，发布时并入下一个版本）
 
+### 安全与仓库卫生修复
+- 清理误入库的 59 个 `.websearch/` 搜索缓存文件，并把 `.websearch/` 加入 `.gitignore`。
+- 抽出共用端点校验 `_validate_endpoint()`：后台公共 AI 端点与自备 API 中转共用 DNS 解析（`socket.getaddrinfo`）后的内网/回环/链路本地（含云元数据）地址拦截。
+
+### 多选提交守卫与 AI 通道并发/重试安全修复
+- 多选题至少勾选 2 项才能提交（`btnSubmit` 按 `pickedArr(st.picked).length < 2` 禁用，`submit()` 内同样拦截并 toast 提示，防键盘 Enter 绕过）；回看快照 `snapNow()` / `applySnap()` 补齐 `pickedPad`；前端自检新增对应断言。
+- 公共通道模型池重试限制为最多 `AI_PUBLIC_MAX_ATTEMPTS=4` 次、总耗时预算 `AI_RELAY_TOTAL_BUDGET=55s`（单次超时上限 20s）；`ai_switch_cache_state` 缓存加线程锁；`refund_ai_credit` 改用 CAS 重试防并发丢退款。
+- 后台模型池 placeholder 恢复默认提示；删除重复迁移 `migrations/20261231_055208_add_ai_credits.sql`；`banks/neike_xt/questions.json` 与 `banks/neike_xt_a2/questions.json` 恢复 `indent=1` 格式化；补回端点 SSRF 单测。
+
 ### 新增题库「中医外科学（新）」
 - 新增第 6、7 个题库，完整版与增量版分开并存，全站题库共 **7 个库 11867 题**：
   - `waike_new`「中医外科学（新）」**完整版 2881 题**（单选 2880 + 多选 1），6 个分库：单选1（506）/ 单选2（506）/ 单选3（507）/ 单选4（502）/ 单选5（507）/ 单选6（353）。
