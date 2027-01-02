@@ -202,7 +202,7 @@ WAIKE_XT_UNITS = [
     ("病案题", "案", ["病案题"]),
 ]
 WAIKE_XT_M_UNITS = [u for u in WAIKE_XT_UNITS if u[0] not in ("皮肤病", "病案题")]
-# 中医外科学（新）：自测单选 1–6 套去重增量（含 B 型题拆分还原），按原套卷分 6 个分库
+# 中医外科学（新）：自测单选 1–6 完整版（套内去重，含 B 型配伍题拆分还原），按原套卷分 6 个分库
 WAIKE_NEW_UNITS = [
     ("单选1", "一", ["单选1"]),
     ("单选2", "二", ["单选2"]),
@@ -281,7 +281,7 @@ BANKS = [
         "name": "中医外科学（新）",
         "short": "外科·新",
         "seal": "新",
-        "desc": "自测增量去重 · 6 套 · 单选（含配伍题拆分还原）",
+        "desc": "自测单选1–6完整版 · 6 套 · 单选（含配伍题拆分还原）",
         "aiEx": True,
         "qfile": os.path.join("banks", "waike_new", "questions.json"),
         "xdir": os.path.join("banks", "waike_new", "explain"),

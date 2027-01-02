@@ -7,7 +7,7 @@
 
 - **项目**：中医外科学抽题练习（Meoo 项目 `zywkx-quiz`，项目 ID `vmez5q7jz4bs`）
 - **线上地址**：<https://vmez5q7jz4bs.meoo.fun>　用户端 `/`，管理后台 `/admin.html`
-- **用户**：医学院学生考前刷题。6 个题库共 **8986 题**，账号由管理员发放（学号 + 6 位初始密码）
+- **用户**：医学院学生考前刷题。6 个题库共 **10345 题**，账号由管理员发放（学号 + 6 位初始密码）
 - **管理员**：`admin`（后台 `/admin.html` 右侧「改密码」修改；不能用代码/文档记录真实密码）
 - **交流语言**：简体中文
 
@@ -65,7 +65,7 @@ python server.py --port 8080 --site site   # 本地起服务（默认 SQLite: da
 - **后台统计口径（v3.6.1）**：`bank_totals_from_state()` 按父库聚合——已练 = `used` 题号去重并集，作答/答对 = `qstats` 逐题 `a`/`c` 累加，错题 = `mistakes` 键去重。**不要**再把父库与 `父库@分库` 的 `totals` 相加：分库与总库共用同一批题号，会重复计数（历史 bug：马雪婧累计刷题量虚高到 9101，全站 10 人受影响）。缺 `qstats` 的 v1 单题库状态才回退用 `totals`。
 - **后台安全约定（v3.5.0）**：管理员首次启动**不写死默认密码**，自动生成一次性随机密码只打印到启动日志一次（`ZYWKX_ADMIN_PASS` 可覆盖，`admin123` 等弱默认值会被拒绝）；初始化写 `audit_log` 的 `admin.bootstrap`，`admin_must_change()` 据此判定「待改密」，后台弹出不可取消的改密弹窗。管理员与用户登录都按「IP+账号」限速（`LOGIN_MAX_FAILS=5` / `LOGIN_LOCK=600`，返回 429）；管理员改密后用 `delete_user_other_sessions` 撤销其他会话。`user_flags`（停用）、`audit_log`（审计）是新增表，不改 `users/admins`；云库需执行 `migrations/20261220_admin_hardening.sql`，未建表时审计写入被吞、停用名单为空，服务仍可用。批量导入走 `prepare_items()` 全量校验 + `create_users_bulk()`（SQLite 单事务，Supabase 逐条并如实回报部分成功）；`/api/admin/users` 支持 `q/page/size` 与有效会话数，`/api/admin/stats` 有 30 秒缓存（写操作后 `invalidate_stats_cache()`）。
 - **进度同步**：`PUT /api/state` 用 `baseRev` 乐观并发；SQLite 用 `BEGIN IMMEDIATE` 事务；Supabase 调用数据库函数 `save_quiz_state(p_owner_id, p_owner_name, p_state, p_base_rev, p_updated_at)` 在库内原子判断（`SECURITY DEFINER`，仅 `service_role` 可执行）。**不要改回「先 GET 再 PUT」**，云端读有延迟。
-- **题库**：`app/build.py` 的 `BANKS` 配置：`waike` 1325、`neike_xt` 2343、`neike_xt_a2` 1384、`waike_xt` 2233（中医外科学（学习通）· 单选）、`waike_xt_m` 179（中医外科学（学习通）多选）、`waike_new` 1522（中医外科学（新）· 单选 1521 + 多选 1，按单选1–6 套分 6 个分库）。虚拟分库 id 形如 `父库@分库名`（`BANK_MAP`），`fimg` 标记缺图题。`waike_xt` / `waike_xt_m` 源数据由 `app/import_waike_xt.py` 生成；`waike_new` 由 `app/import_waike_new.py` 从「自测独有去重」JSON 幂等生成（B 型配伍题拆成单选、E 选项粘连多选清理后按多选、9 道严重错配题按 `EXCLUDE_GNO` 排除、库内题干+选项二次去重优先保留非拆分原题），重跑导入会覆盖 `banks/waike_new/`，勘误改脚本规则。
+- **题库**：`app/build.py` 的 `BANKS` 配置：`waike` 1325、`neike_xt` 2343、`neike_xt_a2` 1384、`waike_xt` 2233（中医外科学（学习通）· 单选）、`waike_xt_m` 179（中医外科学（学习通）多选）、`waike_new` 2881（中医外科学（新）完整版 · 单选 2880 + 多选 1，按单选1–6 套分 6 个分库：506/506/507/502/507/353）。虚拟分库 id 形如 `父库@分库名`（`BANK_MAP`），`fimg` 标记缺图题。`waike_xt` / `waike_xt_m` 源数据由 `app/import_waike_xt.py` 生成；`waike_new` 由 `app/import_waike_new.py` 从「自测单选1-6 完整版」JSON（原卷 2851 题）幂等生成（64 道 B 型配伍题拆成单选并按 `B_ANSWER_OVERRIDES` 修正 8 处内嵌错标、多选粘连清理为 ABCDE 多选、2 道漏标答案按 `NO_ANS_FILL` 补 C/E、9 道严重错配题按 `EXCLUDE_GNO` 排除、**只做套内题干+选项去重保留跨套原卷重复**，解析从仓库已有 `waike_new`/`waike_xt`/`waike` 解析池匹配补齐），重跑导入会覆盖 `banks/waike_new/`，勘误改脚本规则。
 - **多选题数据模型（v4.0.0 起正式发布，勿回退成单选题假设）**：多选题在题目里存 `ans`（升序去重的 0 基正确项数组，2–6 个）+ `multi: 1`，`answer` 仍等于 `ans[0]` 兼容旧逻辑；`build.py` 的 `validate_bank()` 校验 `ans` 范围/去重/升序、`answer === ans[0]`、`multi == 1` 必须有 `ans`。前端判分与展示**一律**走 `app/src/01-core.js` 的 `qAns` / `qMulti` / `pickedArr` / `ansEq` / `pickedHas` / `ansLetters` / `pickedText`（`LETTERS` 已到 A–F），不要再写 `picked === q.answer`。`st.picked` 多选是数组、单选是数字；多选点选只切换勾选，不自动判分（`settings.instant` 与手柄 A 键对多选都不提前 `submit()`），提交按集合完全相等判对（漏选/多选都算错）。`st.pickedPad` 记录最后一次勾选的下标，供液体玻璃胶囊定位。云端 `normalizeState()` 与错题归一化里 `picked` 必须同时接受 number 与 Array，否则多选答案同步后被吞成 `null`。
 
 ## 5. Meoo 平台踩坑（务必遵守）
