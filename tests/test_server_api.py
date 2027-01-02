@@ -494,7 +494,7 @@ class ServerApiTest(unittest.TestCase):
 
         # ---- 后台配置密钥等参数：只写不读、即时生效、可回退 ----
         st, body = adm.post("/api/admin/ai-channel", {
-            "endpoint": "https://api.example.com/v1",
+            "endpoint": "https://api.openai.com/v1",
             "key": "sk-admin-super-secret-98765",
             "models": "m-one, m-two",
             "dailyLimit": 23,
@@ -503,7 +503,7 @@ class ServerApiTest(unittest.TestCase):
         self.assertEqual(st, 200, body)
         self.assertEqual(body["keySource"], "admin", body)
         self.assertTrue(body["keyConfigured"] and body["configured"] and body["enabled"], body)
-        self.assertEqual(body["endpoint"], "https://api.example.com/v1", body)
+        self.assertEqual(body["endpoint"], "https://api.openai.com/v1", body)
         self.assertEqual(body["modelsText"], "m-one, m-two", body)
         self.assertEqual(body["dailyLimit"], 23, body)
         self.assertEqual(body["temperature"], 0.4, body)
@@ -518,9 +518,14 @@ class ServerApiTest(unittest.TestCase):
         st, _ = self.anon.get("/api/admin/ai-channel")
         self.assertEqual(st, 401)
 
-        # 非法端点与额度拒绝
-        st, _ = adm.post("/api/admin/ai-channel", {"endpoint": "http://127.0.0.1/v1"})
-        self.assertEqual(st, 400)
+        # 非法端点与额度拒绝（字面量内网 + 云元数据 + 本机域名 + DNS 解析到内网的域名 + 无法解析域名）
+        for bad_ep in ("http://127.0.0.1/v1", "http://169.254.169.254/latest", "http://localhost/v1",
+                       "http://foo.localhost/v1", "http://0.0.0.0/v1",
+                       "https://nonexistent-zywkx-p0-test.invalid/v1"):
+            st, _ = adm.post("/api/admin/ai-channel", {"endpoint": bad_ep})
+            self.assertEqual(st, 400, (bad_ep, st))
+            st2, _ = stu.post("/api/ai/proxy", {"endpoint": bad_ep, "key": "k", "model": "m", "prompt": "hi"})
+            self.assertEqual(st2, 400, (bad_ep, st2))
         st, _ = adm.post("/api/admin/ai-channel", {"dailyLimit": 0})
         self.assertEqual(st, 400)
 

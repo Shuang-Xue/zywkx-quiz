@@ -396,18 +396,7 @@ def parse_ai_channel_overrides(body, current):
     if "endpoint" in body:
         ep = str(body.get("endpoint") or "").strip().rstrip("/")
         if ep:
-            if len(ep) > 300 or not re.match(r"^https?://[^\s/]+(/[^\s]*)?$", ep):
-                raise ApiError(400, "端点需以 https:// 开头且不含空格，例如 https://api.openai.com/v1")
-            host = urlparse(ep).hostname or ""
-            if host.lower() == "localhost":
-                raise ApiError(400, "端点不允许指向本机地址")
-            try:
-                ip = ipaddress.ip_address(host)
-                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified:
-                    raise ApiError(400, "端点不允许指向内网或本机地址")
-            except ValueError:
-                pass
-            out["endpoint"] = ep
+            out["endpoint"] = _validate_endpoint(ep)
         else:
             out.pop("endpoint", None)
     if body.get("clearKey"):
@@ -475,40 +464,54 @@ def ai_model_attempts(target, own):
     return attempts
 
 
-def ai_own_target(endpoint, key, model, temperature=None):
-    """校验「用户自备 API」并返回中转目标。
+def _validate_endpoint(endpoint):
+    """公共端点安全校验（后台公共通道配置与自备 API 中转共用）：
 
-    只做转发不存储：Key 不落盘、不写日志。为防止本站被当成任意内网跳板（SSRF），
-    这里限制协议，并拒绝解析到回环/内网/链路本地/保留地址的主机。
+    限制 http(s) 协议与长度，并用 DNS（socket.getaddrinfo）解析域名后逐 IP 拒绝
+    回环/内网/链路本地（含 169.254.169.254 云元数据）/保留/组播/未指定地址，
+    防止域名指向内网 IP 绕过字面量检查。返回规范化后的端点字符串。
     """
     endpoint = str(endpoint or "").strip().rstrip("/")
-    key = str(key or "").strip()
-    model = str(model or "").strip()
-    if not endpoint or not key or not model:
-        raise ApiError(400, "请在「我的 → 我的 AI API」填写完整的端点、Key 与模型名")
-    if len(endpoint) > 300 or len(key) > 400 or len(model) > 120:
-        raise ApiError(400, "API 配置过长，请检查是否填错")
-    if not re.match(r"^https?://[^\s/]+", endpoint):
-        raise ApiError(400, "端点需以 https:// 开头，例如 https://api.openai.com/v1")
+    if len(endpoint) > 300 or not re.match(r"^https?://[^\s/]+(/[^\s]*)?$", endpoint):
+        raise ApiError(400, "端点需以 http(s):// 开头且不含空格，例如 https://api.openai.com/v1")
     parsed = urlparse(endpoint)
-    host = parsed.hostname or ""
+    host = (parsed.hostname or "").lower()
     if not host:
         raise ApiError(400, "端点地址不正确")
+    if host == "localhost" or host.endswith(".localhost") or host.endswith(".local") or host.endswith(".internal"):
+        raise ApiError(400, "端点不允许指向本机或内网主机名")
     try:
-        infos = socket.getaddrinfo(host, parsed.port or (443 if parsed.scheme == "https" else 80),
-                                   proto=socket.IPPROTO_TCP)
+        port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        infos = socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)
     except Exception:
+        print("[ai.endpoint] 域名解析失败 host=%s" % host)
         raise ApiError(400, "端点域名无法解析，请检查地址")
     for info in infos:
         try:
             ip = ipaddress.ip_address(info[4][0])
         except Exception:
             continue
-        # is_unspecified 覆盖 0.0.0.0 / ::，Linux 上直连这两个地址就是本机，只查
-        # private/loopback 会漏（0.0.0.0 既不是 private 也不是 loopback）。
+        # is_unspecified 覆盖 0.0.0.0 / ::；is_link_local 覆盖 169.254.169.254 云元数据。
         if (ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved
                 or ip.is_multicast or ip.is_unspecified):
-            raise ApiError(400, "端点不允许指向内网或本机地址")
+            print("[ai.endpoint] 拒绝非公网地址 host=%s ip=%s" % (host, ip))
+            raise ApiError(400, "端点不允许指向内网、本机或链路本地地址")
+    return endpoint
+
+
+def ai_own_target(endpoint, key, model, temperature=None):
+    """校验「用户自备 API」并返回中转目标。
+
+    只做转发不存储：Key 不落盘、不写日志。端点安全校验统一走 _validate_endpoint()。
+    """
+    endpoint = str(endpoint or "").strip().rstrip("/")
+    key = str(key or "").strip()
+    model = str(model or "").strip()
+    if not endpoint or not key or not model:
+        raise ApiError(400, "请在「我的 → 我的 AI API」填写完整的端点、Key 与模型名")
+    if len(key) > 400 or len(model) > 120:
+        raise ApiError(400, "API 配置过长，请检查是否填错")
+    endpoint = _validate_endpoint(endpoint)
     temp_out = None
     if temperature not in (None, ""):
         try:
