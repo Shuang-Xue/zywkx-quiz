@@ -10,10 +10,12 @@ var AI_DAILY_FREE = 10;              // 前端本地显示默认值；实际限�
  *   cooldown : 同一码使用后的冷却毫秒数（0 = 不冷却；各码独立记录，总使用次数不限）
  *   once     : true = 每位用户仅可兑换一次（永久记录，不可重复）
  *   gamble   : { p, bonus } = 兑换后按概率 p 获得 bonus 次额外解析机会，否则什么也没有
+ *   server   : true = 该码由服务端记账发放 credits 次公共通道解析机会（改本地存档拿不到）
  * 具体规则不在界面写死说明，以兑换时的提示为准。 */
 var AI_REDEEM_CODES = {
   "kfcv50": { limit: 50, weekdays: [4], cooldown: 24 * 3600 * 1000 },
-  "哦鲸鲸": { once: true, gamble: { p: 0.5, bonus: 10 } }
+  "哦鲸鲸": { once: true, gamble: { p: 0.5, bonus: 10 } },
+  "happynewyear": { server: true, credits: 2027 }
 };
 var WEEK_NAMES = ["周日", "周一", "周二", "周三", "周四", "周五", "周六"];
 function redeemCfg(code){
@@ -104,6 +106,8 @@ function redeemCode(input, now){
   if(!code) return { ok: false, msg: "请输入兑换码" };
   var cfg = redeemCfg(code);
   if(!cfg) return { ok: false, msg: "兑换码无效" };
+  // 服务端码：次数必须由服务端记账，本地这条路径不发放（否则改存档就能白拿）
+  if(cfg.server) return { ok: false, msg: "这个兑换码需要联网兑换，请直接点右边「兑换」" };
   var rd = aiRedeems();
   if(cfg.once && rd[code]) return { ok: false, msg: "每位用户仅可兑换一次，你已经兑换过啦" };
   if(Array.isArray(cfg.weekdays) && cfg.weekdays.length && cfg.weekdays.indexOf(now.getDay()) < 0){
@@ -133,6 +137,26 @@ function redeemCode(input, now){
                     : "差一点点～这次什么也没有发生（该码每位用户仅可兑换一次）" };
   }
   return { ok: true, msg: "兑换成功：今日 AI 解析上限已提升至 " + a.boostLimit + " 题" };
+}
+/* 兑换入口：本地码走 redeemCode（存 st.ai、随账号同步）；
+   服务端码走 /api/user/redeem，次数记在服务端 ai_credits，换设备也不丢。 */
+async function redeemCodeApply(input){
+  var code = String(input == null ? "" : input).trim().toLowerCase();
+  if(!code) return { ok: false, msg: "请输入兑换码" };
+  var cfg = redeemCfg(code);
+  if(cfg && !cfg.server) return redeemCode(input);
+  if(OFFLINE || DEMO) return { ok: false, msg: "离线版 / 演示版无法兑换这类兑换码" };
+  if(!currentUser || currentUser.id === "offline" || currentUser.id === "demo"){
+    return { ok: false, msg: "请先登录后再兑换" };
+  }
+  try{
+    var r = await apiReq("POST", "/api/user/redeem", { code: code });
+    refreshAiStatus();
+    return { ok: true, msg: "兑换成功：获得 " + (Number(r && r.credits) || 0) + " 次公共通道解析机会" };
+  }catch(e){
+    if(e && e.status === 401) return { ok: false, msg: "登录状态已过期，请重新登录后再兑换" };
+    return { ok: false, msg: (e && e.message) || "兑换失败，请稍后重试" };
+  }
 }
 function openQuotaModal(){
   var m = document.getElementById("mQuota");
@@ -217,10 +241,16 @@ async function refreshAiStatus(){
   try{
     var r = await apiReq("GET", "/api/ai/status");
     AI_DEFAULT.available = !!(r && r.enabled);
-    AI_SERVER_QUOTA = (r && r.enabled) ? {
-      dailyLimit: Number(r.dailyLimit) || AI_DAILY_FREE,
-      used: Math.max(0, Number(r.used) || 0),
-      left: Math.max(0, Number(r.left) || 0)
+    AI_DEFAULT.reason = (r && r.reason) || "";
+    // 兑换码换来的额外次数记在服务端：通道临时未开时也要能看到剩余次数
+    var _srvBonus = Math.max(0, Number(r && r.bonus) || 0);
+    AI_SERVER_QUOTA = (r && (r.enabled || _srvBonus > 0)) ? {
+      enabled: !!(r && r.enabled),
+      dailyLimit: Number(r && r.dailyLimit) || AI_DAILY_FREE,
+      used: Math.max(0, Number(r && r.used) || 0),
+      left: Math.max(0, Number(r && r.left) || 0),
+      bonus: _srvBonus,
+      totalLeft: Math.max(0, Math.round(Number(r && r.totalLeft) || 0))
     } : null;
     return AI_DEFAULT.available;
   }catch(e){

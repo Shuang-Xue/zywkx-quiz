@@ -127,6 +127,13 @@ class ServerApiTest(unittest.TestCase):
         })
         env.pop("SUPABASE_URL", None)
         env.pop("SUPABASE_SERVICE_ROLE_KEY", None)
+        # 配一个不会真实连通的假上游，验证公共通道开关的启用/拦截语义（关闭时不发起上游请求）
+        env.update({
+            "ZYWKX_AI_ENDPOINT": "https://example.invalid/v1",
+            "ZYWKX_AI_KEY": "dummy-public-key-for-test",
+            "ZYWKX_AI_MODEL": "dummy-test-model",
+        })
+        env.pop("ZYWKX_AI_MODELS", None)
         cls.log = open(os.path.join(cls.tmpdir, "server.log"), "w+", encoding="utf-8")
         cls.proc = subprocess.Popen(
             [sys.executable, os.path.join(BASE, "server.py"),
@@ -380,6 +387,159 @@ class ServerApiTest(unittest.TestCase):
         st, body = self.admin.get("/api/admin/doubts?days=1")
         self.assertEqual(st, 200, body)
         self.assertEqual(body["total"], 5, body)
+
+
+    # ---------- 12. 兑换码 happynewyear（2027 次公共通道解析机会） ----------
+    def test_12_redeem_credits(self):
+        # 未登录不能兑换：额度记在账号上，匿名兑了也无处可记
+        fresh = Api(self.base)
+        st, body = fresh.post("/api/user/redeem", {"code": "happynewyear"})
+        self.assertEqual(st, 401, body)
+
+        st, body = self.admin.post("/api/admin/users",
+                                   {"username": "t_redeem1", "password": "Redeem123"})
+        self.assertEqual(st, 200, body)
+        stu = Api(self.base)
+        st, body = stu.post("/api/user/login", {"username": "t_redeem1", "password": "Redeem123"})
+        self.assertEqual(st, 200, body)
+
+        # 兑换前余额为 0
+        st, body = stu.get("/api/ai/status")
+        self.assertEqual(st, 200, body)
+        self.assertEqual(int(body.get("bonus") or 0), 0, body)
+
+        # 空码 / 不存在的码不能通过
+        st, body = stu.post("/api/user/redeem", {"code": "  "})
+        self.assertEqual(st, 400, body)
+        st, body = stu.post("/api/user/redeem", {"code": "no-such-code"})
+        self.assertEqual(st, 404, body)
+
+        # 兑换成功：拿到 2027 次
+        st, body = stu.post("/api/user/redeem", {"code": "HappyNewYear "})
+        self.assertEqual(st, 200, body)
+        self.assertEqual(int(body.get("credits") or 0), 2027, body)
+
+        # 同一账号同一码只能兑一次；状态接口能看到余额
+        st, body = stu.post("/api/user/redeem", {"code": "happynewyear"})
+        self.assertEqual(st, 409, body)
+        st, body = stu.get("/api/ai/status")
+        self.assertEqual(st, 200, body)
+        self.assertEqual(int(body.get("bonus") or 0), 2027, body)
+        self.assertEqual(int(body.get("totalLeft") or 0),
+                         int(body.get("left") or 0) + 2027, body)
+
+        # 换账号互不影响
+        st, body = self.admin.post("/api/admin/users",
+                                   {"username": "t_redeem2", "password": "Redeem123"})
+        self.assertEqual(st, 200, body)
+        other = Api(self.base)
+        st, body = other.post("/api/user/login", {"username": "t_redeem2", "password": "Redeem123"})
+        self.assertEqual(st, 200, body)
+        st, body = other.get("/api/ai/status")
+        self.assertEqual(int(body.get("bonus") or 0), 0, body)
+        st, body = other.post("/api/user/redeem", {"code": "happynewyear"})
+        self.assertEqual(st, 200, body)
+
+
+    def test_13_ai_public_switch(self):
+        adm = Api(self.base)
+        st, body = adm.post("/api/admin/login", {"username": "admin", "password": ADMIN_PASS})
+        self.assertEqual(st, 200, body)
+        stu = Api(self.base)
+        st, body = stu.post("/api/user/login", {"username": "t_stu1", "password": "Student123"})
+        self.assertEqual(st, 200, body)
+
+        # 默认开启且配置齐全；接口绝不回传密钥
+        st, body = adm.get("/api/admin/ai-channel")
+        self.assertEqual(st, 200, body)
+        self.assertTrue(body["switchOn"] and body["configured"] and body["enabled"], body)
+        self.assertNotIn("dummy-public-key-for-test", json.dumps(body))
+
+        # 未登录 / 普通学生不能读也不能改后台开关
+        st, _ = self.anon.get("/api/admin/ai-channel")
+        self.assertEqual(st, 401)
+        st, _ = stu.get("/api/admin/ai-channel")
+        self.assertIn(st, (401, 403))
+        st, _ = stu.post("/api/admin/ai-channel", {"enabled": False})
+        self.assertIn(st, (401, 403))
+
+        # 非法参数 400
+        st, body = adm.post("/api/admin/ai-channel", {"enabled": "off"})
+        self.assertEqual(st, 400, body)
+
+        # 关闭后学生 status 立即不可用且 reason=disabled，公共解析被 503 拦截
+        st, body = adm.post("/api/admin/ai-channel", {"enabled": False})
+        self.assertEqual(st, 200, body)
+        self.assertFalse(body["enabled"], body)
+        st, body = stu.get("/api/ai/status")
+        self.assertEqual(st, 200, body)
+        self.assertFalse(body["enabled"], body)
+        self.assertEqual(body.get("reason"), "disabled", body)
+        st, body = stu.post("/api/ai/explain", {"prompt": "测试关闭时不应访问上游"})
+        self.assertEqual(st, 503, body)
+        self.assertIn("关闭", body.get("message") or body.get("error") or "")
+
+        # 审计里有开关记录
+        st, body = adm.get("/api/admin/audit?action=ai.public.toggle")
+        self.assertEqual(st, 200, body)
+        self.assertTrue(body.get("items"), body)
+
+        # 重新开启后学生恢复可用
+        st, body = adm.post("/api/admin/ai-channel", {"enabled": True})
+        self.assertEqual(st, 200, body)
+        self.assertTrue(body["enabled"], body)
+        st, body = stu.get("/api/ai/status")
+        self.assertEqual(st, 200, body)
+        self.assertTrue(body["enabled"], body)
+
+        # ---- 后台配置密钥等参数：只写不读、即时生效、可回退 ----
+        st, body = adm.post("/api/admin/ai-channel", {
+            "endpoint": "https://api.example.com/v1",
+            "key": "sk-admin-super-secret-98765",
+            "models": "m-one, m-two",
+            "dailyLimit": 23,
+            "temperature": 0.4,
+        })
+        self.assertEqual(st, 200, body)
+        self.assertEqual(body["keySource"], "admin", body)
+        self.assertTrue(body["keyConfigured"] and body["configured"] and body["enabled"], body)
+        self.assertEqual(body["endpoint"], "https://api.example.com/v1", body)
+        self.assertEqual(body["modelsText"], "m-one, m-two", body)
+        self.assertEqual(body["dailyLimit"], 23, body)
+        self.assertEqual(body["temperature"], 0.4, body)
+        self.assertNotIn("sk-admin-super-secret-98765", json.dumps(body), "响应不得回传 Key")
+
+        # 学生 status 立即反映新的每日免费额度；未登录学生不能改配置
+        st, body = stu.get("/api/ai/status")
+        self.assertEqual(st, 200, body)
+        self.assertEqual(body["dailyLimit"], 23, body)
+        st, _ = stu.post("/api/admin/ai-channel", {"key": "hack", "dailyLimit": 999})
+        self.assertIn(st, (401, 403))
+        st, _ = self.anon.get("/api/admin/ai-channel")
+        self.assertEqual(st, 401)
+
+        # 非法端点与额度拒绝
+        st, _ = adm.post("/api/admin/ai-channel", {"endpoint": "http://127.0.0.1/v1"})
+        self.assertEqual(st, 400)
+        st, _ = adm.post("/api/admin/ai-channel", {"dailyLimit": 0})
+        self.assertEqual(st, 400)
+
+        # 留空 key 不覆盖原 Key；审计详情里不含 Key 明文
+        st, body = adm.post("/api/admin/ai-channel", {"key": "", "dailyLimit": 30})
+        self.assertEqual(st, 200, body)
+        self.assertEqual(body["keySource"], "admin", body)
+        st, body = adm.get("/api/admin/audit?limit=50")
+        self.assertEqual(st, 200, body)
+        self.assertNotIn("sk-admin-super-secret-98765", json.dumps(body), "审计不得记录 Key")
+
+        # 清除后台 Key 回退环境变量 Key；reset 清空全部覆盖
+        st, body = adm.post("/api/admin/ai-channel", {"clearKey": True})
+        self.assertEqual(st, 200, body)
+        self.assertEqual(body["keySource"], "env", body)
+        st, body = adm.post("/api/admin/ai-channel", {"reset": True})
+        self.assertEqual(st, 200, body)
+        self.assertEqual(body["endpoint"], "https://example.invalid/v1", body)
+        self.assertEqual(body["dailyLimit"], 10, body)
 
 
 if __name__ == "__main__":

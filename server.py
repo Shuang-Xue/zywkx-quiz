@@ -57,6 +57,8 @@ DISABLED_TTL = 10
 # 公共 AI 体验通道的按账号额度（进程内计数，重启清零；密钥只在这里读环境变量）
 _AI_MUTEX = threading.Lock()
 _AI_USAGE = {}   # {(day_key, username): count}
+_AI_BONUS = {}   # {username: 剩余兑换次数}：ai_credits 表不可用时的进程内兜底
+_AI_BONUS_CODES = {}   # {username: set(已兑码)}：兜底路径的去重记录
 # ThreadingHTTPServer 是多线程的：进程内共享的限量表与缓存都要加锁，
 # 否则并发请求下 dict 可能在遍历中被改写（RuntimeError: dictionary changed size）。
 _LOGIN_MUTEX = threading.Lock()
@@ -266,41 +268,185 @@ def _ai_file_settings():
     return out
 
 
-def ai_proxy_config():
-    """公共 AI 体验通道配置：端点/密钥/模型只留服务端，绝不下发到前端。"""
+def ai_proxy_config(public_switch=True, overrides=None):
+    """公共 AI 体验通道配置：端点/密钥/模型只留服务端，绝不下发到前端。
+
+    优先级：后台数据库覆盖项（overrides 非空字段）> 环境变量 > secrets/ai.env > 内置默认。
+    cred_enabled = 端点/密钥/模型是否配齐；enabled = 配齐且后台开关未关闭。
+    """
+    overrides = overrides or {}
     file_cfg = _ai_file_settings()
 
     def conf(name, default=""):
         return (os.environ.get(name) or file_cfg.get(name) or default)
 
-    endpoint = conf("ZYWKX_AI_ENDPOINT").strip().rstrip("/")
-    key = conf("ZYWKX_AI_KEY").strip()
-    # 模型池：ZYWKX_AI_MODELS（逗号分隔）> 单个 ZYWKX_AI_MODEL > 内置池。
-    # 池里第一个仍是「代表模型」（启动日志、status 用），每次解析随机挑一个。
-    raw_models = conf("ZYWKX_AI_MODELS").strip()
-    single = conf("ZYWKX_AI_MODEL").strip()
-    if raw_models:
-        models = [m.strip() for m in raw_models.split(",") if m.strip()]
-    elif single:
-        models = [single]
+    endpoint = str(overrides.get("endpoint") or "").strip() or conf("ZYWKX_AI_ENDPOINT").strip()
+    endpoint = endpoint.rstrip("/")
+    key = str(overrides.get("key") or "").strip() or conf("ZYWKX_AI_KEY").strip()
+    # 模型池：后台覆盖 > ZYWKX_AI_MODELS（逗号分隔）> 单个 ZYWKX_AI_MODEL > 内置池。
+    ov_models = overrides.get("models")
+    if isinstance(ov_models, list) and ov_models:
+        models = [str(m).strip() for m in ov_models if str(m).strip()]
     else:
-        models = list(AI_MODELS_DEFAULT)
+        raw_models = conf("ZYWKX_AI_MODELS").strip()
+        single = conf("ZYWKX_AI_MODEL").strip()
+        if raw_models:
+            models = [m.strip() for m in raw_models.split(",") if m.strip()]
+        elif single:
+            models = [single]
+        else:
+            models = list(AI_MODELS_DEFAULT)
     models = list(dict.fromkeys(models))      # 去重但保序
     model = models[0] if models else ""
     try:
-        daily_limit = max(1, min(1000, int(conf("ZYWKX_AI_DAILY_LIMIT") or "10")))
+        daily_limit = max(1, min(1000, int(overrides.get("daily_limit") or conf("ZYWKX_AI_DAILY_LIMIT") or "10")))
     except Exception:
         daily_limit = 10
     temperature = None
-    raw_temp = conf("ZYWKX_AI_TEMPERATURE").strip()
+    raw_temp = str(overrides.get("temperature") if overrides.get("temperature") is not None
+                   else (conf("ZYWKX_AI_TEMPERATURE") or "")).strip()
     if raw_temp:
         try:
             temperature = max(0.0, min(2.0, float(raw_temp)))
         except Exception:
             temperature = None
+    cred_enabled = bool(endpoint and key and models)
     return {"endpoint": endpoint, "key": key, "model": model, "models": models,
             "daily_limit": daily_limit, "temperature": temperature,
-            "enabled": bool(endpoint and key and models)}
+            "key_from_admin": bool(str(overrides.get("key") or "").strip()),
+            "cred_enabled": cred_enabled, "public_switch": bool(public_switch),
+            "enabled": cred_enabled and bool(public_switch)}
+
+
+# 公共通道后台开关与参数覆盖：存 app_settings（开关 '1'/'0' 默认开启，配置为 JSON）。
+# 学生端高频读 status / 解析时走 5 秒缓存，避免每次请求都打云数据库 REST；
+# 管理员在后台修改时写库成功并立即刷新本进程缓存。
+AI_PUBLIC_SWITCH_KEY = "ai_public_enabled"
+AI_PUBLIC_CONFIG_KEY = "ai_public_overrides"
+AI_PUBLIC_SWITCH_TTL = 5.0
+_AI_SWITCH_CACHE = {"at": 0.0, "on": True, "persisted": True, "overrides": {}}
+
+
+def ai_public_switch_on(store, force=False):
+    now = time.time()
+    if not force and _AI_SWITCH_CACHE["at"] and now - _AI_SWITCH_CACHE["at"] < AI_PUBLIC_SWITCH_TTL:
+        return _AI_SWITCH_CACHE["on"]
+    persisted = True
+    val = None
+    ov_raw = None
+    try:
+        val = store.get_setting(AI_PUBLIC_SWITCH_KEY)
+        ov_raw = store.get_setting(AI_PUBLIC_CONFIG_KEY)
+    except Exception:
+        # 云库未执行 app_settings 迁移时退回默认开启（或本进程最近一次设定值）
+        persisted = False
+        traceback.print_exc()
+    on = bool(_AI_SWITCH_CACHE["on"]) if val is None and not persisted else (True if val is None else str(val) == "1")
+    overrides = {}
+    if ov_raw:
+        try:
+            parsed = json.loads(ov_raw)
+            if isinstance(parsed, dict):
+                overrides = parsed
+        except Exception:
+            overrides = {}
+    elif not persisted:
+        overrides = _AI_SWITCH_CACHE.get("overrides") or {}
+    _AI_SWITCH_CACHE["at"] = now
+    _AI_SWITCH_CACHE["on"] = on
+    _AI_SWITCH_CACHE["persisted"] = persisted
+    _AI_SWITCH_CACHE["overrides"] = overrides
+    return on
+
+
+def ai_public_config(store, force=False):
+    on = ai_public_switch_on(store, force=force)
+    return ai_proxy_config(public_switch=on, overrides=_AI_SWITCH_CACHE.get("overrides") or {})
+
+
+def ai_channel_admin_payload(store, force=True):
+    cfg = ai_public_config(store, force=force)
+    ov = _AI_SWITCH_CACHE.get("overrides") or {}
+    return {
+        "ok": True,
+        "switchOn": bool(cfg["public_switch"]),
+        "configured": bool(cfg["cred_enabled"]),
+        "enabled": bool(cfg["enabled"]),
+        "persisted": bool(_AI_SWITCH_CACHE["persisted"]),
+        "endpoint": cfg["endpoint"],
+        "endpointOverridden": bool(ov.get("endpoint")),
+        "keyConfigured": bool(cfg["key"]),
+        # 只回来源与是否已配，绝不回传 Key 本身或尾号
+        "keySource": ("admin" if cfg.get("key_from_admin") else ("env" if cfg["key"] else "none")),
+        "modelsText": ", ".join(cfg["models"]),
+        "modelsOverridden": bool(ov.get("models")),
+        "model": cfg["model"],
+        "modelsCount": len(cfg["models"]),
+        "dailyLimit": cfg["daily_limit"],
+        "dailyLimitOverridden": bool(ov.get("daily_limit")),
+        "temperature": cfg["temperature"],
+    }
+
+
+def parse_ai_channel_overrides(body, current):
+    """校验并合并后台提交的配置项；返回新的 overrides dict（不修改 current）。"""
+    out = dict(current or {})
+    if body.get("reset"):
+        return {}
+    if "endpoint" in body:
+        ep = str(body.get("endpoint") or "").strip().rstrip("/")
+        if ep:
+            if len(ep) > 300 or not re.match(r"^https?://[^\s/]+(/[^\s]*)?$", ep):
+                raise ApiError(400, "端点需以 https:// 开头且不含空格，例如 https://api.openai.com/v1")
+            host = urlparse(ep).hostname or ""
+            if host.lower() == "localhost":
+                raise ApiError(400, "端点不允许指向本机地址")
+            try:
+                ip = ipaddress.ip_address(host)
+                if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_unspecified:
+                    raise ApiError(400, "端点不允许指向内网或本机地址")
+            except ValueError:
+                pass
+            out["endpoint"] = ep
+        else:
+            out.pop("endpoint", None)
+    if body.get("clearKey"):
+        out.pop("key", None)
+    elif "key" in body and str(body.get("key") or "").strip():
+        k = str(body.get("key") or "").strip()
+        if len(k) > 400:
+            raise ApiError(400, "Key 过长，请检查")
+        out["key"] = k
+    if "models" in body:
+        raw = str(body.get("models") or "").replace("；", ",").replace(";", ",")
+        ms = [m.strip() for m in raw.split(",") if m.strip()]
+        if any(len(m) > 120 for m in ms) or len(ms) > 30:
+            raise ApiError(400, "模型池最多 30 个模型，且单个模型名不超过 120 字符")
+        if ms:
+            out["models"] = list(dict.fromkeys(ms))
+        else:
+            out.pop("models", None)
+    if "dailyLimit" in body and body.get("dailyLimit") not in (None, ""):
+        try:
+            dl = int(body.get("dailyLimit"))
+        except Exception:
+            raise ApiError(400, "每日免费次数需为 1–1000 的整数")
+        if not (1 <= dl <= 1000):
+            raise ApiError(400, "每日免费次数需在 1–1000 之间")
+        out["daily_limit"] = dl
+    if "temperature" in body:
+        tv = body.get("temperature")
+        if tv in (None, ""):
+            out.pop("temperature", None)
+        else:
+            try:
+                tf = float(tv)
+            except Exception:
+                raise ApiError(400, "温度需为 0–2 之间的数字")
+            if not (0.0 <= tf <= 2.0):
+                raise ApiError(400, "温度需在 0–2 之间")
+            out["temperature"] = tf
+    return out
 
 
 def ai_model_attempts(target, own):
@@ -383,23 +529,117 @@ def ai_usage_info(username, daily_limit):
     return {"day": day, "used": used, "dailyLimit": daily_limit, "left": max(0, daily_limit - used)}
 
 
-def ai_usage_consume(username, daily_limit):
-    day = datetime.now(TZ).date().isoformat()
-    with _AI_MUTEX:
-        key = (day, username)
-        used = int(_AI_USAGE.get(key) or 0)
-        if used >= daily_limit:
-            return False, used
-        _AI_USAGE[key] = used + 1
-        return True, used + 1
-
-
 def ai_usage_refund(username, day):
     with _AI_MUTEX:
         key = (day, username)
         used = int(_AI_USAGE.get(key) or 0)
         if used > 0:
             _AI_USAGE[key] = used - 1
+
+
+# ---- 兑换码额度（额外解析次数） ----
+# 只能在服务端记账：前端 st.ai 存在浏览器存档与云端进度里，改它就能白拿次数，
+# 公共通道花的是站点自己的上游额度，所以兑换与扣减都必须由服务端判定。
+AI_REDEEM_CODES = {
+    "happynewyear": {"credits": 2027, "label": "新年礼包"},
+}
+
+
+def ai_credits_cfg(code):
+    return AI_REDEEM_CODES.get(str(code or "").strip().lower())
+
+
+def ai_credits_balance(store, username):
+    """剩余兑换次数。表不存在（云库没跑迁移）时退回进程内兜底，学生仍能兑换。"""
+    try:
+        row = store.get_ai_credits(username)
+        return max(0, int((row or {}).get("balance") or 0))
+    except ApiError:
+        raise
+    except Exception:
+        with _AI_MUTEX:
+            return max(0, int(_AI_BONUS.get(username) or 0))
+
+
+def ai_credits_redeem(store, username, code):
+    """兑换一次。返回 (ok, 剩余次数, 原因)：原因 "unknown" / "used" / "unavailable"。"""
+    code = str(code or "").strip().lower()
+    cfg = ai_credits_cfg(code)
+    if not cfg:
+        return False, 0, "unknown"
+    try:
+        row = store.get_ai_credits(username)
+    except ApiError:
+        raise
+    except Exception:
+        # 兜底：进程内去重，重启后已兑记录会丢，但至少不会当场重复加次数
+        with _AI_MUTEX:
+            done = _AI_BONUS_CODES.setdefault(username, set())
+            if code in done:
+                return False, max(0, int(_AI_BONUS.get(username) or 0)), "used"
+            done.add(code)
+            left = max(0, int(_AI_BONUS.get(username) or 0) + int(cfg["credits"]))
+            _AI_BONUS[username] = left
+            return True, left, ""
+    done = str((row or {}).get("redeemed") or "")
+    codes = [c for c in done.split(",") if c]
+    if code in codes:
+        return False, ai_credits_balance(store, username), "used"
+    ok = store.redeem_ai_credits(username, int(cfg["credits"]), code, now_iso())
+    if not ok:
+        # 并发兑换同一码：CAS 失败就是别人刚兑过
+        return False, ai_credits_balance(store, username), "used"
+    return True, ai_credits_balance(store, username), ""
+
+
+def ai_usage_consume(username, daily_limit, store=None):
+    """扣一次解析机会：先扣当日免费额度，再扣兑换来的额外次数。
+
+    返回 (类型, 剩余免费次数, 剩余兑换次数)：类型 "daily" / "bonus" / ""（都用完）。
+    """
+    day = datetime.now(TZ).date().isoformat()
+    with _AI_MUTEX:
+        key = (day, username)
+        used = int(_AI_USAGE.get(key) or 0)
+        if used < daily_limit:
+            _AI_USAGE[key] = used + 1
+            kind = "daily"
+        else:
+            kind = ""
+    if kind:
+        return kind, max(0, daily_limit - used - 1), (ai_credits_balance(store, username) if store else 0)
+    if store is None:
+        return "", 0, 0
+    if ai_credits_balance(store, username) <= 0:
+        return "", 0, 0
+    try:
+        left = store.consume_ai_credit(username, now_iso())
+    except ApiError:
+        raise
+    except Exception:
+        with _AI_MUTEX:
+            left = max(0, int(_AI_BONUS.get(username) or 0) - 1)
+            _AI_BONUS[username] = left
+    if left is None:
+        return "", 0, 0
+    return "bonus", 0, max(0, int(left))
+
+
+def ai_usage_refund_kind(username, kind, store=None):
+    """生成失败退额度：退回到原来那条通道（当日免费 / 兑换次数）。"""
+    if kind == "bonus":
+        if store is None:
+            return
+        try:
+            store.refund_ai_credit(username, now_iso())
+        except ApiError:
+            raise
+        except Exception:
+            with _AI_MUTEX:
+                _AI_BONUS[username] = max(0, int(_AI_BONUS.get(username) or 0) + 1)
+        return
+    if kind == "daily":
+        ai_usage_refund(username, datetime.now(TZ).date().isoformat())
 
 
 # ---------------- AI 中转：不跟随重定向 ----------------
@@ -570,6 +810,19 @@ CREATE TABLE IF NOT EXISTS ai_doubts(
 );
 CREATE INDEX IF NOT EXISTS idx_ai_doubts_ts ON ai_doubts(ts);
 CREATE INDEX IF NOT EXISTS idx_ai_doubts_bank ON ai_doubts(bank, qid);
+-- 兑换码换来的额外解析次数：余额 + 已兑码（逗号分隔，同码每账号只能兑一次）
+CREATE TABLE IF NOT EXISTS ai_credits(
+  username TEXT PRIMARY KEY,
+  balance INTEGER NOT NULL DEFAULT 0,
+  redeemed TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
+-- 通用应用设置（目前用于公共 AI 解析通道开关 ai_public_enabled）
+CREATE TABLE IF NOT EXISTS app_settings(
+  key TEXT PRIMARY KEY,
+  value TEXT NOT NULL DEFAULT '',
+  updated_at TEXT NOT NULL
+);
 CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(kind, username);
 """
 
@@ -716,9 +969,66 @@ class SQLiteStore:
                              (since_ts, int(limit)))
         return self._all("SELECT * FROM ai_doubts ORDER BY id DESC LIMIT ?", (int(limit),))
 
+    def get_setting(self, key):
+        row = self._one("SELECT value FROM app_settings WHERE key=?", (key,))
+        return row["value"] if row else None
+
+    def set_setting(self, key, value, updated_at):
+        self._run("INSERT INTO app_settings(key, value, updated_at) VALUES (?,?,?) "
+                  "ON CONFLICT(key) DO UPDATE SET value=excluded.value, updated_at=excluded.updated_at",
+                  (key, value, updated_at))
+
+    def get_ai_credits(self, username):
+        return self._one("SELECT * FROM ai_credits WHERE username=?", (username,))
+
+    def redeem_ai_credits(self, username, credits, code, updated_at):
+        """兑换：加余额 + 记已兑码。已兑过的码返回 False，不会重复加次数。"""
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cur = conn.execute("SELECT * FROM ai_credits WHERE username=?", (username,)).fetchone()
+            row = dict(cur) if cur else None
+            used = [c for c in str((row or {}).get("redeemed") or "").split(",") if c]
+            if code in used:
+                conn.rollback()
+                return False
+            if row is None:
+                conn.execute("INSERT INTO ai_credits(username, balance, redeemed, updated_at) VALUES (?,?,?,?)",
+                             (username, int(credits), code, updated_at))
+            else:
+                conn.execute("UPDATE ai_credits SET balance=?, redeemed=?, updated_at=? WHERE username=?",
+                             (int((row.get("balance") or 0)) + int(credits),
+                              ",".join(used + [code]), updated_at, username))
+            conn.commit()
+            return True
+        finally:
+            conn.close()
+
+    def consume_ai_credit(self, username, updated_at):
+        """原子扣 1 次兑换额度；没有余额返回 None（并发下也不会扣成负数）。"""
+        conn = self._conn()
+        try:
+            conn.execute("BEGIN IMMEDIATE")
+            cur = conn.execute("SELECT balance FROM ai_credits WHERE username=?", (username,)).fetchone()
+            left = int(cur["balance"] or 0) if cur else 0
+            if left <= 0:
+                conn.rollback()
+                return None
+            conn.execute("UPDATE ai_credits SET balance=?, updated_at=? WHERE username=?",
+                         (left - 1, updated_at, username))
+            conn.commit()
+            return left - 1
+        finally:
+            conn.close()
+
+    def refund_ai_credit(self, username, updated_at):
+        self._run("UPDATE ai_credits SET balance=balance+1, updated_at=? WHERE username=?",
+                  (updated_at, username))
+
     def create_session(self, kind, username, thash, expires_at, created_at):
-        self._run("INSERT INTO sessions(token_hash, kind, username, expires_at, created_at) VALUES (?,?,?,?,?)",
-                  (thash, kind, username, expires_at, created_at))
+        self._run("INSERT INTO sessions(token_hash, kind, username, expires_at, created_at)"
+                  " VALUES (?,?,?,?,?)",
+                  (thash, kind, username, int(expires_at), created_at))
 
     def get_session(self, kind, thash):
         return self._one("SELECT * FROM sessions WHERE token_hash=? AND kind=?", (thash, kind))
@@ -991,6 +1301,73 @@ class SupabaseStore:
         if since_ts:
             params["ts"] = "gte." + since_ts
         return self._select("ai_doubts", params)
+
+    # ---- 兑换码额度 ----
+    # 云库没跑 ai_credits 迁移时这里会抛异常，上层 ai_credits_* 会退回进程内兜底，
+    # 不再出现「兑换按钮点了没反应」。
+    def get_setting(self, key):
+        rows = self._select("app_settings", {"key": "eq." + key, "limit": "1"})
+        return rows[0].get("value") if rows else None
+
+    def set_setting(self, key, value, updated_at):
+        self._req("POST", "app_settings",
+                  body=[{"key": key, "value": value, "updated_at": updated_at}],
+                  prefer="resolution=merge-duplicates,return=minimal")
+
+    def get_ai_credits(self, username):
+        rows = self._select_fresh("ai_credits", {"username": "eq." + username, "limit": "1"})
+        return rows[0] if rows else None
+
+    def redeem_ai_credits(self, username, credits, code, updated_at):
+        """兑换：CAS 写（余额与已兑码必须还是刚读到的值），并发重复兑换只会有一次成功。"""
+        row = self.get_ai_credits(username)
+        used = [c for c in str((row or {}).get("redeemed") or "").split(",") if c]
+        if code in used:
+            return False
+        if row is None:
+            try:
+                self._req("POST", "ai_credits", body=[{
+                    "username": username, "balance": int(credits),
+                    "redeemed": code, "updated_at": updated_at}], prefer="return=minimal")
+                return True
+            except Exception:
+                # 并发下另一个请求刚插入成功：这次不能重复加次数
+                existing = self.get_ai_credits(username)
+                if existing is not None:
+                    return False
+                raise
+        res = self._req("PATCH", "ai_credits",
+                        params={"username": "eq." + username,
+                                "balance": "eq.%d" % int((row.get("balance") or 0))},
+                        body={"balance": int((row.get("balance") or 0)) + int(credits),
+                              "redeemed": ",".join(used + [code]), "updated_at": updated_at},
+                        prefer="return=representation")
+        return isinstance(res, list) and bool(res)
+
+    def consume_ai_credit(self, username, updated_at):
+        """原子扣 1 次：以「余额=刚读到的值」为条件 PATCH，冲突就重读重试，不会扣成负数。"""
+        for _ in range(5):
+            row = self.get_ai_credits(username)
+            left = int((row or {}).get("balance") or 0)
+            if left <= 0:
+                return None
+            res = self._req("PATCH", "ai_credits",
+                            params={"username": "eq." + username, "balance": "eq.%d" % left},
+                            body={"balance": left - 1, "updated_at": updated_at},
+                            prefer="return=representation")
+            if isinstance(res, list) and res:
+                return left - 1
+        return None
+
+    def refund_ai_credit(self, username, updated_at):
+        row = self.get_ai_credits(username)
+        if row is None:
+            return
+        left = int(row.get("balance") or 0)
+        self._req("PATCH", "ai_credits",
+                  params={"username": "eq." + username, "balance": "eq.%d" % left},
+                  body={"balance": left + 1, "updated_at": updated_at},
+                  prefer="return=minimal")
 
     def create_session(self, kind, username, thash, expires_at, created_at):
         self._insert("sessions", {"token_hash": thash, "kind": kind, "username": username,
@@ -1542,18 +1919,28 @@ class AppHandler(SimpleHTTPRequestHandler):
 
         # ---- AI 增强解析（服务端代理，隐藏密钥并按账号限额） ----
         if method == "GET" and path == "/api/ai/status":
-            cfg = ai_proxy_config()
+            cfg = ai_public_config(store)
             if not cfg["enabled"]:
                 # enabled=false 时前端会把「AI 增强解析」整块隐藏，看起来像按钮凭空消失。
-                # 带上 missing 便于用一条 curl 判断到底缺哪项配置（只回字段名，不回值）。
-                missing = [k for k in ("ENDPOINT", "KEY", "MODEL") if not cfg[k.lower()]]
-                print("[ai] status enabled=false missing=%s" % ",".join(missing) or "-")
-                return {"ok": True, "enabled": False, "dailyLimit": cfg["daily_limit"],
-                        "used": 0, "left": 0, "missing": missing}
+                # 带上 missing / reason 区分「缺配置」和「被管理员在后台关闭」。
+                missing = [k for k in ("ENDPOINT", "KEY", "MODEL") if not cfg[k.lower()]] if not cfg["cred_enabled"] else []
+                reason = "disabled" if not cfg["public_switch"] else "unconfigured"
+                print("[ai] status enabled=false reason=%s missing=%s" % (reason, ",".join(missing) or "-"))
+                bonus = 0
+                try:
+                    bonus = ai_credits_balance(store, self.require_user()["username"])
+                except ApiError:
+                    bonus = 0
+                return {"ok": True, "enabled": False, "reason": reason,
+                        "dailyLimit": cfg["daily_limit"],
+                        "used": 0, "left": 0, "bonus": bonus, "totalLeft": bonus,
+                        "missing": missing}
             user = self.require_user()
             info = ai_usage_info(user["username"], cfg["daily_limit"])
+            bonus = ai_credits_balance(store, user["username"])
             return {"ok": True, "enabled": True, "dailyLimit": info["dailyLimit"],
-                    "used": info["used"], "left": info["left"]}
+                    "used": info["used"], "left": info["left"],
+                    "bonus": bonus, "totalLeft": info["left"] + bonus}
 
         if method == "POST" and path in ("/api/ai/explain", "/api/ai/proxy"):
             user = self.require_user()
@@ -1561,7 +1948,7 @@ class AppHandler(SimpleHTTPRequestHandler):
             prompt = str(body.get("prompt") or "").strip()
             if not prompt or len(prompt) > 4000:
                 raise ApiError(400, "请求内容不正确")
-            day = None
+            used_kind = ""
             # 统一中转：带 endpoint/key/model → 「自备 API」（不限次、不占公共额度）；
             # 不带 → 公共体验通道（服务端配置的密钥 + 按账号每日限额）。
             # /api/ai/explain 保留为公共通道的旧路径别名，缓存过的旧页面照旧能用。
@@ -1571,7 +1958,9 @@ class AppHandler(SimpleHTTPRequestHandler):
                 target = ai_own_target(body.get("endpoint"), body.get("key"), body.get("model"),
                                        body.get("temperature"))
             else:
-                cfg = ai_proxy_config()
+                cfg = ai_public_config(store)
+                if not cfg["public_switch"]:
+                    raise ApiError(503, "公共 AI 解析通道已被管理员临时关闭，可在「我的」填写自己的 API 使用")
                 if not cfg["enabled"]:
                     raise ApiError(503, "公共 AI 通道未配置，请在「我的」填写自己的 API")
                 target = {"endpoint": cfg["endpoint"], "key": cfg["key"],
@@ -1581,9 +1970,10 @@ class AppHandler(SimpleHTTPRequestHandler):
                 # 避免连接超时白扣次数，但那样超额账号仍能先把请求打到付费上游、
                 # 等连上才被 429，钱照花。这里先挡一道，真正消耗额度的仍是后面那次原子扣减。
                 info = ai_usage_info(user["username"], cfg["daily_limit"])
-                if info["left"] <= 0:
-                    print("[ai.relay] 公共额度已用完 user=%s used=%s/%s，未发起上游请求"
-                          % (user["username"], info["used"], info["dailyLimit"]))
+                bonus_left = ai_credits_balance(store, user["username"])
+                if info["left"] <= 0 and bonus_left <= 0:
+                    print("[ai.relay] 公共额度已用完 user=%s used=%s/%s bonus=%s，未发起上游请求"
+                          % (user["username"], info["used"], info["dailyLimit"], bonus_left))
                     raise ApiError(429, "今日 AI 解析体验额度已用完")
             attempts = ai_model_attempts(target, own)
             # 诊断日志：只留「哪条通道 + 上游主机 + 候选模型数」，不打 Key、不打 prompt
@@ -1651,9 +2041,10 @@ class AppHandler(SimpleHTTPRequestHandler):
                     # 公共通道：连上上游之后再扣额度。以前是先扣后连，连接超时这条路径
                     # 既不退额度也不回 200，用户当天的次数就白扣了。
                     if not own:
-                        day = datetime.now(TZ).date().isoformat()
-                        allowed, _used = ai_usage_consume(user["username"], cfg["daily_limit"])
-                        if not allowed:
+                        # 先扣当日免费额度，用尽后再扣兑换码换来的额外次数
+                        used_kind, _daily_left, _bonus_left = ai_usage_consume(
+                            user["username"], cfg["daily_limit"], store)
+                        if not used_kind:
                             raise ApiError(429, "今日 AI 解析体验额度已用完")
                     self.send_response(200)
                     self.send_header("Content-Type", "text/event-stream; charset=utf-8")
@@ -1670,17 +2061,34 @@ class AppHandler(SimpleHTTPRequestHandler):
                         got_data = True
                         self.wfile.write(chunk)
                         self.wfile.flush()
-                    if not got_data and day:
-                        ai_usage_refund(user["username"], day)
+                    if not got_data and used_kind:
+                        ai_usage_refund_kind(user["username"], used_kind, store)
                 return None
             except (BrokenPipeError, ConnectionResetError):
                 return None
             except ApiError:
                 raise
             except Exception:
-                if day:
-                    ai_usage_refund(user["username"], day)
+                if used_kind:
+                    ai_usage_refund_kind(user["username"], used_kind, store)
                 raise ApiError(502, "AI 服务暂时不可用，请稍后重试")
+
+        # ---- 兑换码：换公共通道额外解析次数（只能服务端记账） ----
+        if method == "POST" and path == "/api/user/redeem":
+            user = self.require_user()
+            body = self.read_json()
+            code = str(body.get("code") or "").strip().lower()
+            if not code or len(code) > 40:
+                raise ApiError(400, "请输入兑换码")
+            ok, left, why = ai_credits_redeem(store, user["username"], code)
+            if why == "unknown":
+                print("[redeem] 无效兑换码 user=%s code=%s" % (user["username"], code[:20]))
+                raise ApiError(404, "兑换码无效")
+            if why == "used":
+                raise ApiError(409, "这个兑换码每位同学只能兑一次，你已经兑换过了")
+            print("[redeem] 兑换成功 user=%s code=%s 剩余兑换次数=%d"
+                  % (user["username"], code[:20], left))
+            return {"ok": True, "credits": left}
 
         # ---- 用户认证 ----
         # 注意：Meoo 网关会拦截所有 /api/auth* 路径（返回 500），故用户认证接口放在 /api/user/* 下。
@@ -1923,6 +2331,62 @@ class AppHandler(SimpleHTTPRequestHandler):
                       "detail": r.get("detail") or ""} for r in rows]
             return {"ok": True, "items": items}
 
+        # ---- 管理员：公共 AI 解析通道开关与配置（存 app_settings，不回传/不记录 Key） ----
+        if path == "/api/admin/ai-channel" and method in ("GET", "POST"):
+            caller = self.require_admin()["username"]
+            if method == "GET":
+                return ai_channel_admin_payload(store)
+            body = self.read_json()
+            has_switch = "enabled" in body
+            cfg_fields = ("endpoint", "key", "clearKey", "models", "dailyLimit", "temperature", "reset")
+            has_cfg = any(k in body for k in cfg_fields)
+            if not has_switch and not has_cfg:
+                raise ApiError(400, "缺少要修改的字段（enabled 或配置项）")
+            if has_switch and not isinstance(body.get("enabled"), bool):
+                raise ApiError(400, "参数不正确：enabled 需为布尔值")
+            cur_ov = dict(_AI_SWITCH_CACHE.get("overrides") or {})
+            next_ov = parse_ai_channel_overrides(body, cur_ov) if has_cfg else cur_ov
+            ts = now_iso()
+            try:
+                if has_switch:
+                    store.set_setting(AI_PUBLIC_SWITCH_KEY, "1" if body["enabled"] else "0", ts)
+                if has_cfg:
+                    store.set_setting(AI_PUBLIC_CONFIG_KEY, json.dumps(next_ov, ensure_ascii=False), ts)
+            except Exception:
+                traceback.print_exc()
+                raise ApiError(503, "保存失败：云数据库 app_settings 表不可用，请联系管理员检查迁移")
+            _AI_SWITCH_CACHE["at"] = time.time()
+            if has_switch:
+                _AI_SWITCH_CACHE["on"] = bool(body["enabled"])
+            _AI_SWITCH_CACHE["persisted"] = True
+            _AI_SWITCH_CACHE["overrides"] = next_ov
+            if has_switch:
+                on_txt = "开启公共 AI 解析通道" if body["enabled"] else "关闭公共 AI 解析通道"
+                store.audit(caller, "ai.public.toggle", "public", mask_ip(self.client_ip()), on_txt)
+                print("[admin.ai] %s %s" % (caller, on_txt))
+            if has_cfg:
+                changed = []
+                if body.get("reset"):
+                    changed.append("清除全部后台覆盖，恢复环境变量/默认配置")
+                else:
+                    if "endpoint" in body:
+                        changed.append("端点")
+                    if body.get("clearKey"):
+                        changed.append("清除后台 Key（回退环境变量）")
+                    elif str(body.get("key") or "").strip():
+                        changed.append("更新 Key")   # 只记动作，绝不写 Key 内容
+                    if "models" in body:
+                        changed.append("模型池")
+                    if "dailyLimit" in body:
+                        changed.append("每日额度")
+                    if "temperature" in body:
+                        changed.append("温度")
+                store.audit(caller, "ai.public.config", "public", mask_ip(self.client_ip()),
+                            "、".join(changed) or "保存公共 AI 配置")
+                print("[admin.ai] %s 更新公共 AI 配置：%s" % (caller, "、".join(changed)))
+            # 云库 REST 刚写完有复制延迟，响应直接读刚写入的进程内缓存
+            return ai_channel_admin_payload(store, force=False)
+
         # 「AI 自查可疑题」：学生自查被判「可能有问题」时的上报，按题库 + 题号聚合
         if method == "GET" and path == "/api/admin/doubts":
             self.require_admin()
@@ -2114,11 +2578,13 @@ def main():
         print("\n".join(banner), file=sys.stderr, flush=True)
     # 公共 AI 通道：学生端「AI 增强解析」按钮只在通道开启时渲染，缺配置时整块消失，
     # 启动就打一行状态，避免把「没配置」当成「按钮不见了」的前端 bug 去排查。
-    _ai = ai_proxy_config()
+    _ai = ai_public_config(store, force=True)
     if _ai["enabled"]:
         _pool = _ai["models"]
         print("AI 公共通道：已开启（上游 %s，模型池 %d 个：%s，每日 %d 次；每次解析随机选一个）"
               % (_ai["endpoint"], len(_pool), ", ".join(_pool), _ai["daily_limit"]), file=sys.stderr)
+    elif not _ai["public_switch"]:
+        print("AI 公共通道：已在后台被管理员关闭（可在管理后台重新开启）", file=sys.stderr)
     else:
         _miss = [k for k in ("ENDPOINT", "KEY", "MODEL") if not _ai[k.lower()]]
         print("AI 公共通道：未开启，缺少 %s（环境变量 ZYWKX_AI_ENDPOINT/KEY/MODEL 或 secrets/ai.env）；"

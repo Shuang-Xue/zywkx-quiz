@@ -42,7 +42,9 @@ python app/smoke.py       # 冒烟自检（无头浏览器跑 ?selftest=1），�
 #                  chmod +x tmp/chromium-ns.sh && CHROME_PATH=$PWD/tmp/chromium-ns.sh python app/smoke.py
 python -m unittest discover -s tests -v   # 后端接口单测（临时 SQLite + 真实 HTTP），必须 OK
 python server.py --port 8080 --site site   # 本地起服务（默认 SQLite: data/app.db）
-meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTimeout 直接重试一次
+# 发布：本沙箱里没有 `meoo` 命令（meoo-cli 也只有 cloud/browser-use/util 等域，无 deploy），
+#       部署由平台发布按钮触发；发布前必须确认 secrets/ai.env 已放好（.dockerignore 用
+#       !secrets/** 保留，会随部署包进镜像），否则线上 AI 按钮与兑换次数都拿不到通道
 ```
 
 - Git 分支：`backup-selfhost`（当前线上分支，GitHub `Shuang-Xue/zywkx-quiz`）。**`main` 已于 v3.8.1 起与 `backup-selfhost` 同步**（两者指向同一提交），旧 main（v3.6.0）存档为 `archive/main-v3.6.0`，需要回看历史就切这个分支。其他分支是旧版/离线版，不要合并。
@@ -63,7 +65,7 @@ meoo deploy --force       # 发布到 Meoo（server 容器）；偶发 FC ReadTi
 - **后台统计口径（v3.6.1）**：`bank_totals_from_state()` 按父库聚合——已练 = `used` 题号去重并集，作答/答对 = `qstats` 逐题 `a`/`c` 累加，错题 = `mistakes` 键去重。**不要**再把父库与 `父库@分库` 的 `totals` 相加：分库与总库共用同一批题号，会重复计数（历史 bug：马雪婧累计刷题量虚高到 9101，全站 10 人受影响）。缺 `qstats` 的 v1 单题库状态才回退用 `totals`。
 - **后台安全约定（v3.5.0）**：管理员首次启动**不写死默认密码**，自动生成一次性随机密码只打印到启动日志一次（`ZYWKX_ADMIN_PASS` 可覆盖，`admin123` 等弱默认值会被拒绝）；初始化写 `audit_log` 的 `admin.bootstrap`，`admin_must_change()` 据此判定「待改密」，后台弹出不可取消的改密弹窗。管理员与用户登录都按「IP+账号」限速（`LOGIN_MAX_FAILS=5` / `LOGIN_LOCK=600`，返回 429）；管理员改密后用 `delete_user_other_sessions` 撤销其他会话。`user_flags`（停用）、`audit_log`（审计）是新增表，不改 `users/admins`；云库需执行 `migrations/20261220_admin_hardening.sql`，未建表时审计写入被吞、停用名单为空，服务仍可用。批量导入走 `prepare_items()` 全量校验 + `create_users_bulk()`（SQLite 单事务，Supabase 逐条并如实回报部分成功）；`/api/admin/users` 支持 `q/page/size` 与有效会话数，`/api/admin/stats` 有 30 秒缓存（写操作后 `invalidate_stats_cache()`）。
 - **进度同步**：`PUT /api/state` 用 `baseRev` 乐观并发；SQLite 用 `BEGIN IMMEDIATE` 事务；Supabase 调用数据库函数 `save_quiz_state(p_owner_id, p_owner_name, p_state, p_base_rev, p_updated_at)` 在库内原子判断（`SECURITY DEFINER`，仅 `service_role` 可执行）。**不要改回「先 GET 再 PUT」**，云端读有延迟。
-- **题库**：`app/build.py` 的 `BANKS` 配置：`waike` 1325、`neike_xt` 2341、`neike_xt_a2` 1366、`waike_xt` 2233（中医外科学（学习通）· 单选）、`waike_xt_m` 179（中医外科学（学习通）多选）。虚拟分库 id 形如 `父库@分库名`（`BANK_MAP`），`fimg` 标记缺图题。新库的源数据由 `app/import_waike_xt.py` 从原始 JSON 切成单选/多选两棵树（含分章 `units`）。
+- **题库**：`app/build.py` 的 `BANKS` 配置：`waike` 1325、`neike_xt` 2343、`neike_xt_a2` 1384、`waike_xt` 2233（中医外科学（学习通）· 单选）、`waike_xt_m` 179（中医外科学（学习通）多选）。虚拟分库 id 形如 `父库@分库名`（`BANK_MAP`），`fimg` 标记缺图题。新库的源数据由 `app/import_waike_xt.py` 从原始 JSON 切成单选/多选两棵树（含分章 `units`）。
 - **多选题数据模型（v4.0.0 起正式发布，勿回退成单选题假设）**：多选题在题目里存 `ans`（升序去重的 0 基正确项数组，2–6 个）+ `multi: 1`，`answer` 仍等于 `ans[0]` 兼容旧逻辑；`build.py` 的 `validate_bank()` 校验 `ans` 范围/去重/升序、`answer === ans[0]`、`multi == 1` 必须有 `ans`。前端判分与展示**一律**走 `app/src/01-core.js` 的 `qAns` / `qMulti` / `pickedArr` / `ansEq` / `pickedHas` / `ansLetters` / `pickedText`（`LETTERS` 已到 A–F），不要再写 `picked === q.answer`。`st.picked` 多选是数组、单选是数字；多选点选只切换勾选，不自动判分（`settings.instant` 与手柄 A 键对多选都不提前 `submit()`），提交按集合完全相等判对（漏选/多选都算错）。`st.pickedPad` 记录最后一次勾选的下标，供液体玻璃胶囊定位。云端 `normalizeState()` 与错题归一化里 `picked` 必须同时接受 number 与 Array，否则多选答案同步后被吞成 `null`。
 
 ## 5. Meoo 平台踩坑（务必遵守）
@@ -91,8 +93,10 @@ git push origin $NEW:refs/heads/backup-selfhost   # 35124e9..26ebb26，快进
 8. **`mise.toml` 不要声明 `[tools] python`**：Mise 的 `core:python` 后端要先 clone `github.com/pyenv/pyenv` 解析版本，云端镜像构建到 GitHub 偶发超时（日志里的 `Failed to install core:python@3.13 … operation timed out`），会让整次打包以 `BUILD_COMMAND_FAILED` 失败。平台基础镜像自带 `python3`（≥3.12），本项目纯标准库，tasks 直接调 `python3`；`tasks.dev` / `tasks.start` 用 `depends = ["build"]` 声明构建前置，不要把 build 写进 `run`。
 
 9. **预览不能带 `X-Frame-Options`**：Meoo 编辑器用跨域 iframe 加载预览，响应里出现任何值（含 `SAMEORIGIN`）都会白屏。`server.py` 的 `end_headers()` 用模块常量 `PREVIEW_MODE`（`ZYWKX_PREVIEW=1`）区分：`mise run dev` 的命令里注入该变量 → 不发该头且保留 `nosniff` / `Referrer-Policy`；生产不设 → 照常发 `DENY`。改安全头时两侧都要 curl 验一遍（`curl -sS -D - -o /dev/null http://127.0.0.1:3015/`）。
-10. **「AI 增强解析」按钮消失 = 公共通道没配置，不是前端 bug**：答题页 `aiBlock` 只在 `aiReady()` 为真时渲染，而 `aiReady()` 依赖 `/api/ai/status` 的 `enabled`，它由环境变量 `ZYWKX_AI_ENDPOINT` / `KEY` / `MODEL`（或部署目录 `secrets/ai.env`）三者齐全才为真。排查顺序：`curl -s https://<站点>/api/ai/status`（不用登录）→ 看 `enabled` 与新增的 `missing` 字段 → 再看容器启动日志里的 `AI 公共通道：未开启，缺少 …`。`secrets/` 已被 `.gitignore` 排除，**每台新机器 / 新沙箱克隆都不带它**，发布前要单独放好，否则线上全体学生都看不到按钮。公共通道关闭时解析区会显示一行「AI 增强解析暂未开通」提示（离线版 / 演示版不显示），不再是空白。
+10. **「AI 增强解析」按钮消失 = 公共通道未开启（后台开关关闭或未配置密钥）**：答题页 `aiBlock` 只在 `aiReady()` 为真时渲染，而 `aiReady()` 依赖 `/api/ai/status` 的 `enabled`。公共通道需同时满足：① 管理后台 `/admin.html`「公共 AI 解析通道」卡片开关开启（`GET/POST /api/admin/ai-channel`，持久化在 `app_settings` 表的 `ai_public_enabled` 键，`ai_public_switch_on()` 带 5 秒缓存；关闭时学生 `status` 返回 `reason:"disabled"`、公共解析 503，自备 API 不受影响）；② 端点/Key/模型池配齐——可在同一后台卡片表单配置（存 `app_settings` 的 `ai_public_overrides` JSON，**优先于环境变量与 `secrets/ai.env`**，Key 只写不读、接口与审计不回传明文，清除后台 Key 可回退环境变量），或环境变量 `ZYWKX_AI_ENDPOINT` / `KEY` / `MODEL`。排查顺序：`curl -s https://<站点>/api/ai/status` → 看 `reason`（`disabled` 为后台关闭，`unconfigured` 看 `missing`）→ 后台卡片或容器启动日志。`secrets/` 已被 `.gitignore` 排除，新机器/新沙箱不带它。`app_settings` 建表迁移已入云库与 `deploy/meoo_schema.sql`。
 11. **公共通道是「模型池 + 随机挑选」**：`server.py` 的 `AI_MODELS_DEFAULT`（9 个 OpenAI 兼容模型）是内置池，可用 `ZYWKX_AI_MODELS`（逗号分隔）覆盖，只配单个 `ZYWKX_AI_MODEL` 时池里就一个。每次解析由 `ai_model_attempts()` 打乱后依次尝试，成功那次的实际模型通过 SSE 响应头 `X-AI-Model` 回传，前端 `readSSEStream(res, out, onMeta)` 用它渲染 `#aiModelNote` / `.aimodel`（「解析模型：…」，按题号存 `zywkx_ai_model`，刷新仍能看到）。随机到的模型返回 `AI_RETRY_CODES`（400/404/422/429/500/502/503/504）里的错误就换下一个重试，第二轮去掉 `temperature`（「温度不被该模型接受」是最常见的 400）；自备 API 不替用户换模型也不算重试。改模型池时只需动 `AI_MODELS_DEFAULT` 或环境变量，不要在前端写死模型名。
+12. **兑换码换「公共通道解析次数」只能服务端记账**：`happynewyear`（2027 次）这类码在 `AI_REDEEM_CODES` 里标 `server: true`，`redeemCode()` 本地路径一律不发次数（`st.ai` 存在浏览器存档并随账号云同步，改存档就能白拿），发放走 `POST /api/user/redeem`，余额存 `ai_credits(username, balance, redeemed, updated_at)`（`redeemed` 逗号分隔记已兑码，每码每账号限兑一次）。`ai_usage_consume()` 先扣当日免费额度、用尽再扣兑换余额并返回通道类型，失败退款走 `ai_usage_refund_kind()` 退回原通道。云库需执行 `migrations/20261231_120000_ai_credits.sql`（已同步 `deploy/meoo_schema.sql`），**没建表时服务端退回 `_AI_BONUS` 进程内兜底：能兑能扣但重启即丢**。`/api/ai/status` 返回 `bonus` / `totalLeft` 供前端显示兑换剩余次数。新增兑换码只改 `server.py` 的 `AI_REDEEM_CODES` 与 `app/src/04-ai.js` 两张表（本地码不加 `server` 即可继续走 `st.ai`）。
+13. **`tmp/` 会被清理**：写临时文件或 `> tmp/dev.log` 之前先 `mkdir -p tmp`。目录不存在时重定向直接失败，`mise run dev` 只会报「Dev server 启动失败 (exitCode=1)」且没有任何日志，很容易误判成代码/端口问题。
 
 ## 6. 功能约定（改功能前看这里）
 

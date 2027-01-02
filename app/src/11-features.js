@@ -701,15 +701,18 @@ function meHTML(){
           + '支持 OpenAI 及任何兼容 /chat/completions 的服务；若提示失败，多为 Key、模型名或端点地址填错。</div></div>';
   }else{
     var _aiQ = AI_SERVER_QUOTA
-      ? { used: AI_SERVER_QUOTA.used, limit: AI_SERVER_QUOTA.dailyLimit, left: AI_SERVER_QUOTA.left, boosted: false, bonus: 0 }
+      ? { used: AI_SERVER_QUOTA.used, limit: AI_SERVER_QUOTA.dailyLimit, left: AI_SERVER_QUOTA.left,
+          boosted: false, bonus: Math.max(0, Number(AI_SERVER_QUOTA.bonus) || 0) }
       : aiQuotaInfo();
     var _aiModeLabel = _aiOwn ? "自备 API" : (AI_DEFAULT && AI_DEFAULT.available ? "公共体验" : "未配置");
     var _aiBanner = _aiOwn
       ? "当前使用自备 API，不限次数，也不占用每日体验额度。"
       : (AI_DEFAULT && AI_DEFAULT.available
           ? ('今日体验额度：已用 <b>' + _aiQ.used + '</b> / <b>' + _aiQ.limit + '</b> 题'
-            + (_aiQ.left <= 0 ? '，今日额度已用完' : '，剩余 <b>' + _aiQ.left + '</b> 题'))
-          : '公共 AI 体验通道暂未开启，如需使用请在下方填写自己的 API（Key 仅存本机，不上传本站）。');
+            + (_aiQ.left <= 0 ? '，今日额度已用完' : '，剩余 <b>' + _aiQ.left + '</b> 题')
+            + (_aiQ.bonus > 0 ? '；另有兑换码获得的 <b>' + _aiQ.bonus + '</b> 次解析机会，当日额度用尽后自动使用' : ''))
+          : '公共 AI 体验通道暂未开启，如需使用请在下方填写自己的 API（Key 仅存本机，不上传本站）。'
+            + (_aiQ.bonus > 0 ? '<br>你还有兑换码获得的 <b>' + _aiQ.bonus + '</b> 次解析机会，通道恢复后即可使用。' : ''));
     html += '<div class="card" id="meAiCard"><div class="sec">AI 增强解析 <span>' + _aiModeLabel + '</span></div>'
           + '<div class="aiquota' + (_aiOwn ? ' own' : '') + '">' + _aiBanner + '</div>'
           + _aiFields
@@ -841,11 +844,26 @@ function bindMe(){
     aiCache = {};
     toast("已保存，题目下方可用「AI 增强解析」");
   });
-  if(gel("btnRedeem")) gel("btnRedeem").addEventListener("click", function(){
+  if(gel("btnRedeem")) gel("btnRedeem").addEventListener("click", async function(){
     var inp = gel("redeemCode");
-    var res = redeemCode(inp ? inp.value : "");
+    var btn = gel("btnRedeem");
+    if(btn.dataset.busy === "1") return;
+    var raw = inp ? inp.value : "";
+    // 服务端码（如 happynewyear）要联网兑换，按钮先锁住避免连点重复提交
+    btn.dataset.busy = "1";
+    btn.disabled = true;
+    var res;
+    try{
+      res = await redeemCodeApply(raw);
+    }finally{
+      btn.dataset.busy = "";
+      btn.disabled = false;
+    }
     toast(res.msg);
-    if(res.ok){ save(); render(); }
+    if(res.ok){
+      if(inp) inp.value = "";
+      save(); render();
+    }
   });
   if(gel("redeemCode")) gel("redeemCode").addEventListener("keydown", function(e){
     if(e.key === "Enter"){ e.preventDefault(); if(gel("btnRedeem")) gel("btnRedeem").click(); }

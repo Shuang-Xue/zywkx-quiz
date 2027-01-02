@@ -282,7 +282,9 @@ function feedbackHTML(q){
       try{ console.warn("[ai] 公共通道未开通（aiReady=false）：解析区改显示「AI 增强解析暂未开通」提示，不再是空白"); }catch(e){}
     }
     aiBlock = '<div class="aiwrap"><div class="ai-note" id="aiOffNote">'
-            + 'AI 增强解析暂未开通（公共通道未配置），可在「我的 → AI 增强解析」填自己的 API 后使用。</div></div>';
+            + (AI_DEFAULT.reason === "disabled"
+              ? '公共 AI 解析通道已被管理员临时关闭，可在「我的 → AI 增强解析」填自己的 API 后使用。'
+              : 'AI 增强解析暂未开通（公共通道未配置），可在「我的 → AI 增强解析」填自己的 API 后使用。') + '</div></div>';
   }
   var aiNote = "";
   if(q.ex){
@@ -352,7 +354,9 @@ function memoHTML(){
             + '<div class="aiout" id="aiCheckOut" hidden></div></div>'
     : ((OFFLINE || DEMO) ? ''
       : '<div class="aiwrap"><div class="ai-note" id="aiOffNote">'
-        + 'AI 增强解析暂未开通（公共通道未配置），可在「我的 → AI 增强解析」填自己的 API 后使用。</div></div>');
+        + (AI_DEFAULT.reason === "disabled"
+          ? '公共 AI 解析通道已被管理员临时关闭，可在「我的 → AI 增强解析」填自己的 API 后使用。'
+          : 'AI 增强解析暂未开通（公共通道未配置），可在「我的 → AI 增强解析」填自己的 API 后使用。') + '</div></div>');
   var fb = '<div class="fb">'
     + '<div class="verdict ok"><span class="ico">✓</span>正确答案 ' + _ansTxt + '</div>'
     + '<div class="ex"><div class="exh">解 析</div><div class="ext">' + ex + '</div></div>'

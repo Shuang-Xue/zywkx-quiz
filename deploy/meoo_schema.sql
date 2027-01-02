@@ -201,3 +201,57 @@ BEGIN
     EXECUTE 'GRANT USAGE, SELECT ON SEQUENCE public.ai_doubts_id_seq TO service_role';
   END IF;
 END $$;
+
+-- ---------------------------------------------------------------------------
+-- 兑换码额度（未发布）：公共 AI 通道额外解析次数，由服务端记账。
+-- 与 migrations/20261231_120000_ai_credits.sql 等价，重复执行安全。
+-- 未建此表时服务端退回进程内兜底：能兑换，但重启后余额丢失。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.ai_credits(
+  username   text PRIMARY KEY,
+  balance    integer NOT NULL DEFAULT 0,
+  redeemed   text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_ai_credits_updated ON public.ai_credits(updated_at);
+
+ALTER TABLE public.ai_credits ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    EXECUTE 'REVOKE ALL ON public.ai_credits FROM anon';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    EXECUTE 'REVOKE ALL ON public.ai_credits FROM authenticated';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    EXECUTE 'GRANT ALL ON public.ai_credits TO service_role';
+  END IF;
+END $$;
+
+-- ---------------------------------------------------------------------------
+-- 通用应用设置（公共 AI 解析通道开关 ai_public_enabled）
+-- 与 migrations/20270101_081616_app_settings.sql 等价，重复执行安全。
+-- 未建此表时开关默认开启、后台切换提示保存失败（不影响刷题主流程）。
+-- ---------------------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS public.app_settings(
+  key        text PRIMARY KEY,
+  value      text NOT NULL DEFAULT '',
+  updated_at timestamptz NOT NULL DEFAULT now()
+);
+
+ALTER TABLE public.app_settings ENABLE ROW LEVEL SECURITY;
+
+DO $$
+BEGIN
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'anon') THEN
+    EXECUTE 'REVOKE ALL ON public.app_settings FROM anon';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'authenticated') THEN
+    EXECUTE 'REVOKE ALL ON public.app_settings FROM authenticated';
+  END IF;
+  IF EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'service_role') THEN
+    EXECUTE 'GRANT ALL ON public.app_settings TO service_role';
+  END IF;
+END $$;

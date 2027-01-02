@@ -525,6 +525,13 @@ function runSelfTest(){
     Math.random = _rand0;
     ok(_whMiss.ok && _whMiss.bonus === 0 && st.ai.bonus === 0 && /什么也没有发生/.test(_whMiss.msg), "哦鲸鲸未命中：什么也没有发生且机会已用掉", _whMiss.msg);
     ok(!redeemCode("哦鲸鲸", _t0).ok, "哦鲸鲸未命中后也不可再兑");
+    // happynewyear：由服务端记账发放额外解析次数，本地路径一律不发放（改存档拿不到）
+    st.ai = freshAiState();
+    ok(AI_REDEEM_CODES.happynewyear && AI_REDEEM_CODES.happynewyear.server === true
+       && AI_REDEEM_CODES.happynewyear.credits === 2027, "happynewyear 配置为服务端码 2027 次");
+    var _hny = redeemCode("happynewyear", _t0);
+    ok(!_hny.ok && /联网兑换/.test(_hny.msg), "happynewyear 不在本地发放次数", _hny.msg);
+    ok(st.ai.bonus === 0 && !st.ai.redeems.happynewyear, "本地存档未因此多出次数");
     // 额外解析机会：当日额度用尽后消耗，生成失败可退还
     st.ai = freshAiState();
     st.ai.day = todayKey(); st.ai.n = 10; st.ai.bonus = 10;

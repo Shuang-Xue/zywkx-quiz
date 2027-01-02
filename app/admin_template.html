@@ -518,6 +518,43 @@ footer.note,.hint{color:var(--ink-4)}
     </div>
   </section>
 
+  <section class="card" style="margin-top:12px" id="aiChannelCard">
+    <h2>公共 AI 解析通道 <span class="tag">学生端「AI 增强解析」公共体验通道</span></h2>
+    <div class="doubt-head" style="flex-wrap:wrap;gap:10px">
+      <button class="btn primary" id="btnAiChannel" type="button" disabled>读取中…</button>
+      <span class="pill" id="aiChannelState">—</span>
+      <span class="spacer"></span>
+      <span class="pill" id="aiChannelMeta">—</span>
+    </div>
+    <p class="dsc" id="aiChannelHint" style="margin-top:8px">正在读取通道配置…</p>
+    <div style="margin-top:14px;border-top:1px solid var(--line-soft);padding-top:12px;display:grid;gap:10px">
+      <label class="dsc" style="display:grid;gap:4px">上游端点（OpenAI 兼容，如 https://api.openai.com/v1）
+        <input id="aiCfgEndpoint" type="url" maxlength="300" autocomplete="off" placeholder="https://…" style="width:100%">
+      </label>
+      <label class="dsc" style="display:grid;gap:4px">API Key（只写不读，留空表示不修改）
+        <input id="aiCfgKey" type="password" maxlength="400" autocomplete="new-password" placeholder="留空保持当前 Key" style="width:100%">
+      </label>
+      <label class="dsc" style="display:grid;gap:4px">模型池（多个用英文逗号分隔，每次解析随机挑选）
+        <input id="aiCfgModels" type="text" maxlength="2000" autocomplete="off" placeholder="model-a, model-b" style="width:100%">
+      </label>
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+        <label class="dsc" style="display:grid;gap:4px">每人每日免费次数（1–1000）
+          <input id="aiCfgLimit" type="number" min="1" max="1000" step="1" style="width:100%">
+        </label>
+        <label class="dsc" style="display:grid;gap:4px">温度 temperature（0–2，可留空）
+          <input id="aiCfgTemp" type="number" min="0" max="2" step="0.1" placeholder="模型默认" style="width:100%">
+        </label>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+        <button class="btn primary" id="btnAiCfgSave" type="button">保存配置</button>
+        <button class="btn ghost" id="btnAiCfgClearKey" type="button">清除后台 Key</button>
+        <button class="btn ghost" id="btnAiCfgReset" type="button">恢复环境变量配置</button>
+        <span class="pill" id="aiKeySourcePill">Key：—</span>
+      </div>
+    </div>
+    <p class="dsc" style="margin-top:8px;color:var(--ink3)">配置保存在云数据库，优先于环境变量与 secrets/ai.env，保存后即时生效、重启不丢。接口与审计日志均不记录 Key 明文。开关只控制公共通道，不影响学生自备 API。</p>
+  </section>
+
   <section class="card" style="margin-top:12px">
     <h2>操作审计 <span class="tag">管理员登录 / 改密 / 增删账号 / 停用 / 重置密码</span></h2>
     <div class="audit-list" id="auditList"></div>
@@ -634,6 +671,7 @@ function enterDash(r){
   loadUsers(1);
   loadAudit();
   loadDoubts();
+  loadAiChannel();
   clearInterval(tmr);
   tmr = setInterval(function(){ if(!document.hidden){ loadStats(true); } }, 60000);
   // 初始密码（自动生成或环境变量指定）首次登录强制改密
@@ -1027,8 +1065,79 @@ var ACT_LABEL = {
   "admin.login": "登录", "admin.login.fail": "登录失败", "admin.password.change": "改密",
   "admin.bootstrap": "初始化", "user.create": "新增账号", "user.import": "批量导入",
   "user.import.fail": "导入失败", "user.disable": "停用", "user.enable": "启用",
-  "user.password.reset": "重置密码", "user.sessions.revoke": "强制下线"
+  "user.password.reset": "重置密码", "user.sessions.revoke": "强制下线",
+  "ai.public.toggle": "AI开关", "ai.public.config": "AI配置"
 };
+var AI_CH = null;
+function renderAiChannel(fillForm){
+  var btn = $("btnAiChannel");
+  btn.disabled = false;
+  btn.textContent = AI_CH.switchOn ? "关闭公共通道" : "开启公共通道";
+  btn.className = "btn " + (AI_CH.switchOn ? "ghost" : "primary");
+  $("aiChannelState").textContent = AI_CH.enabled ? "当前：已开启并对学生开放"
+    : (AI_CH.switchOn ? "当前：开关开启，但未配齐上游密钥" : "当前：已被管理员关闭");
+  $("aiChannelMeta").textContent = (AI_CH.endpoint ? ("上游 " + AI_CH.endpoint) : "上游未配置")
+    + " · 模型池 " + AI_CH.modelsCount + " 个 · 每日免费 " + AI_CH.dailyLimit + " 次";
+  $("aiKeySourcePill").textContent = "Key：" + (AI_CH.keySource === "admin" ? "后台配置（服务端保管，不回显）"
+    : (AI_CH.keySource === "env" ? "环境变量 / ai.env（已配置）" : "未配置"));
+  $("aiChannelHint").textContent = AI_CH.switchOn
+    ? (AI_CH.configured ? "公共通道正在运行；点「关闭公共通道」后，学生端约 5 秒内停用公共解析并显示临时关闭提示。"
+                        : "开关处于开启状态，但尚未配齐端点与 Key，可在下方填写后保存，或配置 ZYWKX_AI_ENDPOINT / ZYWKX_AI_KEY。")
+    : "公共通道已关闭：学生无法消耗公共额度与兑换次数，恢复时点「开启公共通道」即可。";
+  if(fillForm){
+    $("aiCfgEndpoint").value = AI_CH.endpoint || "";
+    $("aiCfgKey").value = "";
+    $("aiCfgKey").placeholder = AI_CH.keySource === "none" ? "尚未配置 Key，请粘贴" : "已配置（留空保持不变）";
+    $("aiCfgModels").value = AI_CH.modelsText || "";
+    $("aiCfgLimit").value = AI_CH.dailyLimit || 10;
+    $("aiCfgTemp").value = (AI_CH.temperature === null || AI_CH.temperature === undefined) ? "" : AI_CH.temperature;
+  }
+}
+async function loadAiChannel(){
+  try{
+    AI_CH = await adminReq("GET", "/api/admin/ai-channel");
+    renderAiChannel(true);
+  }catch(e){
+    $("aiChannelState").textContent = "读取失败";
+    $("aiChannelHint").textContent = e.message || "公共通道状态读取失败";
+  }
+}
+async function toggleAiChannel(){
+  if(!AI_CH) return;
+  var next = !AI_CH.switchOn;
+  if(!next && !confirm("确定关闭公共 AI 解析通道吗？关闭后学生将不能使用公共解析（自备 API 不受影响）。")) return;
+  var btn = $("btnAiChannel");
+  btn.disabled = true; btn.textContent = "保存中…";
+  try{
+    AI_CH = await adminReq("POST", "/api/admin/ai-channel", { enabled: next });
+    renderAiChannel(false);
+    loadAudit();
+  }catch(e){
+    btn.disabled = false; btn.textContent = next ? "开启公共通道" : "关闭公共通道";
+    alert(e.message || "保存失败，请重试");
+  }
+}
+async function saveAiChannelCfg(extra, confirmMsg){
+  if(confirmMsg && !confirm(confirmMsg)) return;
+  var btn = $("btnAiCfgSave");
+  btn.disabled = true; btn.textContent = "保存中…";
+  try{
+    var body = extra || {
+      endpoint: $("aiCfgEndpoint").value.trim(),
+      key: $("aiCfgKey").value.trim(),
+      models: $("aiCfgModels").value.trim(),
+      dailyLimit: $("aiCfgLimit").value ? Number($("aiCfgLimit").value) : "",
+      temperature: $("aiCfgTemp").value === "" ? "" : Number($("aiCfgTemp").value)
+    };
+    AI_CH = await adminReq("POST", "/api/admin/ai-channel", body);
+    renderAiChannel(true);
+    loadAudit();
+  }catch(e){
+    alert(e.message || "保存失败，请重试");
+  }finally{
+    btn.disabled = false; btn.textContent = "保存配置";
+  }
+}
 async function loadAudit(){
   try{
     var r = await adminReq("GET", "/api/admin/audit?limit=30");
@@ -1090,7 +1199,15 @@ async function loadDoubts(){
 $("btnLogin").addEventListener("click", doLogin);
 $("pass").addEventListener("keydown", function(e){ if(e.key === "Enter") doLogin(); });
 $("user").addEventListener("keydown", function(e){ if(e.key === "Enter") $("pass").focus(); });
-$("btnRefresh").addEventListener("click", function(){ loadStats(false); loadUsers(); loadAudit(); loadDoubts(); });
+$("btnRefresh").addEventListener("click", function(){ loadStats(false); loadUsers(); loadAudit(); loadDoubts(); loadAiChannel(); });
+$("btnAiChannel").addEventListener("click", toggleAiChannel);
+$("btnAiCfgSave").addEventListener("click", function(){ saveAiChannelCfg(null, null); });
+$("btnAiCfgClearKey").addEventListener("click", function(){
+  saveAiChannelCfg({ clearKey: true }, "确定清除后台保存的 Key 吗？清除后若环境变量里有 Key 会自动回退使用，否则公共通道将因缺 Key 不可用。");
+});
+$("btnAiCfgReset").addEventListener("click", function(){
+  saveAiChannelCfg({ reset: true }, "确定清除所有后台覆盖配置（端点/Key/模型/额度/温度）并恢复环境变量默认配置吗？");
+});
 $("doubtDays").addEventListener("change", loadDoubts);
 $("btnPwd").addEventListener("click", function(){ openPwdDialog(false); });
 $("btnOut").addEventListener("click", doLogout);
