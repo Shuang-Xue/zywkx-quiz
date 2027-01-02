@@ -289,6 +289,19 @@ BANKS = [
         "units": WAIKE_NEW_UNITS,
         "optional": True,
     },
+    {
+        "id": "waike_inc",
+        "name": "中医外科学（增量）",
+        "short": "外科·增量",
+        "seal": "增",
+        "desc": "自测独有去重增量（不含与学习通旧库重复题）· 6 套 · 单选",
+        "aiEx": True,
+        "qfile": os.path.join("banks", "waike_inc", "questions.json"),
+        "xdir": os.path.join("banks", "waike_inc", "explain"),
+        "topics": WAKE_TOPICS,
+        "units": WAIKE_NEW_UNITS,
+        "optional": True,
+    },
 ]
 DEFAULT_BANK = "waike"
 

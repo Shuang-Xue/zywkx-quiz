@@ -672,7 +672,7 @@ _DOUBT_COUNT = {}                # {(day, username): n}
 _DOUBT_VERDICTS = {"bad": 1}
 # 题库白名单：分库 id 形如「父库@分库名」，所以按 @ 前的前缀校验。
 # 新增题库时（app/build.py 的 BANKS）要把 id 加进来，否则后台会拒收该库的质疑。
-_DOUBT_BANKS = ("waike", "neike_xt", "neike_xt_a2", "waike_xt", "waike_xt_m", "waike_new")
+_DOUBT_BANKS = ("waike", "neike_xt", "neike_xt_a2", "waike_xt", "waike_xt_m", "waike_new", "waike_inc")
 
 
 def ai_doubt_bank_ok(bank):

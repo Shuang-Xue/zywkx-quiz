@@ -124,7 +124,7 @@ function dueMistakes(){
 /* ---------- 考试倒计时（v3.9.0：按题库各配一个考试日）---------- */
 /* 默认值来自题库自身的考试安排：外科学 1/4、两套内科学 1/6。settings.examDates 里
    有值时按日期输入框的值为准，留空表示该库不显示倒计时。 */
-var EXAM_DATE_DEFAULT = { waike: "2027-01-04", waike_xt: "2027-01-04", waike_xt_m: "2027-01-04", waike_new: "2027-01-04",
+var EXAM_DATE_DEFAULT = { waike: "2027-01-04", waike_xt: "2027-01-04", waike_xt_m: "2027-01-04", waike_new: "2027-01-04", waike_inc: "2027-01-04",
                           neike_xt: "2027-01-06", neike_xt_a2: "2027-01-06" };
 function baseBankId(bankId){
   return String(bankId || st.activeBank || "").split("@")[0];   // 分库虚拟 id 归到父库
